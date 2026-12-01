@@ -431,16 +431,20 @@ function NetworkSettings({ appState, setAppState }) {
               </div>
               {!host.running && <div className="small" style={{ color: 'var(--bad)' }}>{t('settings.portBusy', { port: host.port })}</div>}
               <div className="small muted">{t('settings.firewallHint')}</div>
+              <FirewallCheck isHost />
             </>
           ) : (
-            <dl className="kv">
-              <dt>{t('setup.hostAddress')}</dt>
-              <dd className="strong">
-                {appState.config.hostAddress}:{appState.config.hostPort}
-              </dd>
-              <dt>{t('setup.accessCode')}</dt>
-              <dd>{appState.config.accessKey}</dd>
-            </dl>
+            <>
+              <dl className="kv">
+                <dt>{t('setup.hostAddress')}</dt>
+                <dd className="strong">
+                  {appState.config.hostAddress}:{appState.config.hostPort}
+                </dd>
+                <dt>{t('setup.accessCode')}</dt>
+                <dd>{appState.config.accessKey}</dd>
+              </dl>
+              <FirewallCheck isHost={false} />
+            </>
           )}
           <div className="row">
             <Button icon={LogOut} onClick={switchMode}>
@@ -451,6 +455,73 @@ function NetworkSettings({ appState, setAppState }) {
       </div>
 
     </>
+  );
+}
+
+// «Check firewall» (host: are the ports let in? offers a fix that asks Windows for administrator rights);
+// on a client PC: can it reach the main computer, and is the problem on the main computer's side?
+function FirewallCheck({ isHost }) {
+  const t = useT();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState(null);
+
+  const check = async () => {
+    setBusy(true);
+    try {
+      const r = await window.fc.firewallCheck();
+      if (r?.ok) setRes(r.result);
+      else toast.error(t(`error.${r?.error || 'FORBIDDEN'}`));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fix = async () => {
+    setBusy(true);
+    try {
+      const r = await window.fc.firewallFix();
+      if (r?.ok) toast.success(t('fw.fixed'));
+      else toast.error(t(r?.error === 'FIX_CANCELLED' ? 'fw.cancelled' : 'fw.fixFailed'));
+      await check();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tone = { ok: 'good', blocked: 'bad', unknown: 'warn' };
+  const label = (i) => (i.id.startsWith('self:') ? t('fw.self', { addr: i.address }) : t(`fw.${res?.mode === 'client' ? 'c_' : ''}${i.id}`));
+
+  return (
+    <div className="stack" style={{ gap: 8, margin: '10px 0' }}>
+      <div className="row wrap">
+        <Button icon={Server} onClick={check} disabled={busy}>
+          {busy ? t('fw.checking') : isHost ? t('fw.check') : t('fw.checkReach')}
+        </Button>
+      </div>
+      {res && res.supported === false && <div className="small muted">{t('fw.windowsOnly')}</div>}
+      {res && res.supported !== false && (
+        <div className="stack" style={{ gap: 4 }}>
+          {res.items.map((i) => (
+            <div key={i.id} className="row nowrap" style={{ gap: 8 }}>
+              <Badge tone={tone[i.status]}>{t(`fw.s_${i.status}`)}</Badge>
+              <span className="small">{label(i)}</span>
+            </div>
+          ))}
+          {res.mode === 'client' && <div className="small strong">{t(`fw.v_${res.verdict}`, { addr: res.address })}</div>}
+          {res.mode === 'host' && res.known === false && <div className="small muted">{t('fw.unknown')}</div>}
+          {res.mode === 'host' && res.canFix && (
+            <>
+              <div className="small muted">{t('fw.fixHelp')}</div>
+              <div className="row wrap">
+                <Button variant="primary" onClick={fix} disabled={busy}>
+                  {t('fw.fix')}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

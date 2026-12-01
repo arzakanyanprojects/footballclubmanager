@@ -3,6 +3,7 @@ import { Shield, LogIn, UserPlus, Pencil, Trash2, KeyRound, ShieldCheck, Lock, C
 import { useT } from '../i18n';
 import { rpc, fmtDateTime, DataVersion } from '../lib';
 import { Badge, BrandLogo, Button, Field, Loading, Modal, Segmented, useAction, useClub, useConfirm, useToast } from './ui';
+import HostUnreachable from './HostUnreachable';
 import CATALOG from '../../electron/permissions.json';
 
 // Every permission, by menu (the same list as electron/auth.js): «students.view», «payments.delete»…
@@ -46,16 +47,21 @@ export const useAuth = () => useContext(AuthCtx);
 export const useCan = (perm) => useAuth().can(perm);
 
 // Shows the sign-in screen when the club has users and this PC isn't signed in.
-export function AuthGate({ children }) {
+export function AuthGate({ children, appState, setAppState }) {
   const [state, setState] = useState(null);
+  const isClient = appState?.config?.mode === 'client';
 
   const refresh = useCallback(async () => {
     try {
       setState(await rpc('auth.status'));
     } catch {
-      setState({ required: false, user: null, error: true });
+      // A client PC that can't read the sign-in state from the main computer must NOT open the app as if no
+      // sign-in were needed (it used to: «required: false»). It shows the "can't reach" screen until it can.
+      // Someone already signed in keeps what they have (the app's overlay handles a long outage).
+      if (isClient) setState((prev) => (prev && !prev.unreachable ? prev : { unreachable: true, n: Date.now() }));
+      else setState({ required: false, user: null, error: true });
     }
-  }, []);
+  }, [isClient]);
 
   // × on the window: sign out (the app keeps running in the tray; opening it again asks for the sign-in).
   useEffect(
@@ -85,6 +91,7 @@ export function AuthGate({ children }) {
   }, [version]);
 
   if (!state) return <Loading />;
+  if (state.unreachable) return <HostUnreachable key={state.n} appState={appState} setAppState={setAppState} onRecovered={refresh} />;
   if (state.required && !state.user) return <LoginScreen onDone={refresh} />;
 
   const user = state.user;

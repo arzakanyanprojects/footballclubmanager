@@ -7,6 +7,7 @@ const runMarker = require('./runMarker');
 const { createService, DEFAULT_TEMPLATES } = require('./service');
 const notify = require('./notify');
 const network = require('./network');
+const firewall = require('./firewall');
 const PizZip = require('pizzip');
 const { buildReport, buildForm, buildSchedule, buildStudentsTransfer, buildGroups, buildTable, buildSalesAnalysis, buildWorkbook } = require('./xlsx');
 const hdm = require('./hdm');
@@ -98,7 +99,12 @@ function keepAccessKey() {
     config.accessKey = configStore().readKey() || newAccessKey();
     saveConfig();
   }
-  if (configStore().readKey() !== config.accessKey) configStore().saveKey(config.accessKey);
+  // A stable id, made once: client PCs find this computer again by it when its address changes.
+  if (!config.hostId) {
+    config.hostId = configStore().readHostId() || crypto.randomUUID();
+    saveConfig();
+  }
+  if (configStore().readKey() !== config.accessKey || configStore().readHostId() !== config.hostId) configStore().saveKey(config.accessKey, config.hostId);
 }
 
 const newAccessKey = () => {
@@ -225,7 +231,7 @@ async function startBackend() {
         port: config.port,
         getKey: () => config.accessKey,
         getVersion: () => dataVersion,
-        getInfo: () => ({ club: service.settings().club_name, host: require('os').hostname() }),
+        getInfo: () => ({ club: service.settings().club_name, host: require('os').hostname(), hostId: config.hostId }),
       });
     } catch (err) {
       console.error('[host] could not start LAN server:', err.message);
@@ -241,6 +247,23 @@ async function startBackend() {
       getToken: () => authToken,
       onChange: notifyChanged,
       onStatus: sendStatus,
+      identity: () => ({ hostId: config.hostId || '', hostname: config.hostName || '' }),
+      // First good connection: remember who the main computer is (only when nothing is remembered yet).
+      onIdentity: (info) => {
+        if (config.hostId || !info?.hostId) return;
+        if (config.hostName && info.host && String(info.host).toLowerCase() !== String(config.hostName).toLowerCase()) return;
+        config.hostId = info.hostId;
+        config.hostName = info.host || config.hostName || '';
+        saveConfig();
+      },
+      // The main computer answers at another address (DHCP after a power cut): follow it, no user action.
+      onMoved: ({ host: address, port }) => {
+        console.warn(`[network] main computer moved: ${config.hostAddress}:${config.hostPort} -> ${address}:${port}`);
+        config.hostAddress = address;
+        config.hostPort = port;
+        saveConfig();
+        toPage('host-moved', { hostAddress: address, hostPort: port });
+      },
     });
   }
 }
@@ -406,6 +429,12 @@ function createWindow() {
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
 
+// The link to the main computer (client only): what the "can't reach" screen shows.
+function netStatus() {
+  if (config.mode !== 'client' || !remote) return { mode: config.mode, online: true };
+  return { mode: 'client', ...remote.status() };
+}
+
 function appState() {
   return {
     config,
@@ -544,6 +573,8 @@ function registerIpc() {
     'app:resetMode': () => allowed('settings.network', { offline: true }),
     'app:updateLocal': (patch) => (patch && (patch.hdm || patch.thermal) ? allowed('settings.hdm') : true),
     'host:newKey': () => allowed('settings.network'),
+    'net:firewallCheck': () => allowed('settings.network'),
+    'net:firewallFix': () => allowed('settings.network'),
     'hdm:print': (r) => allowed(r?.practice ? ['settings.hdm'] : ['payments.take', 'payments.hdm']),
     'hdm:test': () => allowed('settings.hdm'),
     'hdm:action': (req) =>
@@ -714,6 +745,8 @@ function registerIpc() {
       config.mode = 'client';
       config.hostAddress = opts.hostAddress;
       config.hostPort = Number(opts.hostPort) || DEFAULT_PORT;
+      config.hostId = test.result?.hostId || ''; // who the main computer is (see network.relocate)
+      config.hostName = test.result?.host || '';
       config.accessKey = String(opts.accessKey || '').trim().toUpperCase();
     }
     if (opts.operator !== undefined) config.operator = opts.operator;
@@ -764,6 +797,25 @@ function registerIpc() {
 
   handle('net:discover', () => network.discoverHosts());
   handle('net:test', (_e, o) => network.testHost({ host: o.hostAddress, port: o.hostPort, key: o.accessKey }));
+  // Client: how the link to the main computer stands (the "can't reach" screen), and a "try now" that also searches.
+  handle('net:status', () => ({ ok: true, result: netStatus() }));
+  handle('net:retry', async () => {
+    await remote?.retryNow();
+    return { ok: true, result: netStatus() };
+  });
+  // Settings → network: is the firewall letting the other PCs in (host), or can this PC reach the main one (client)?
+  handle('net:firewallCheck', async () => {
+    if (config.mode === 'host') {
+      const self = await firewall.check({ exe: process.execPath, tcpPort: config.port, udpPort: network.DISCOVERY_PORT, addresses: network.localAddresses().map((a) => a.address), hostRunning: !!host });
+      return { ok: true, result: { mode: 'host', ...self } };
+    }
+    if (config.mode === 'client') return { ok: true, result: { mode: 'client', ...(await network.checkReach({ host: config.hostAddress, port: config.hostPort, key: config.accessKey, hostId: config.hostId })) } };
+    return { ok: false, error: 'NOT_CONFIGURED' };
+  });
+  handle('net:firewallFix', async () => {
+    if (config.mode !== 'host') return { ok: false, error: 'HOST_ONLY' };
+    return firewall.fix({ exe: process.execPath, tcpPort: config.port, udpPort: network.DISCOVERY_PORT });
+  });
 
   handle('backup:create', () => {
     try {

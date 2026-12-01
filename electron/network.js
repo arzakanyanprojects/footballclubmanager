@@ -111,14 +111,89 @@ function discoverHosts(timeoutMs = 1500) {
   });
 }
 
+const sameName = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+
+// Which of the discovered hosts is "our" main computer? known: { hostId, hostname }.
+// - the same hostId wins (the main computer keeps it when its address changes);
+// - a host with a DIFFERENT hostId is never taken;
+// - when either side has no id (older version, lost config): the same computer name, and only if it is the only one.
+// The caller still checks the access code (testHost) before switching. Returns the entry or null.
+function pickHost(found, { hostId = '', hostname = '' } = {}) {
+  const list = Array.isArray(found) ? found.filter((h) => h && h.address && h.port) : [];
+  if (hostId) {
+    const byId = list.filter((h) => h.hostId === hostId);
+    if (byId.length) return byId[0];
+  }
+  if (!hostname) return null;
+  const byName = list.filter((h) => sameName(h.host, hostname) && (!hostId || !h.hostId));
+  return byName.length === 1 ? byName[0] : null;
+}
+
+// Is this ping/discovery answer the computer we remember? (never true for a different id)
+function sameHost(info, { hostId = '', hostname = '' } = {}) {
+  if (!info) return false;
+  if (hostId && info.hostId) return info.hostId === hostId;
+  return sameName(info.host, hostname);
+}
+
+// The main computer stopped answering at the remembered address: look for it. Returns { host, port, info } or null.
+// discover / test / resolve are injectable (tests). known: { hostId, hostname, host, port }.
+async function relocate({ known, key, discover = discoverHosts, test = testHost, resolve = resolveName }) {
+  const here = (h, p) => h === known.host && Number(p) === Number(known.port);
+  let found = [];
+  try {
+    found = await discover();
+  } catch {}
+  const cand = pickHost(found, known);
+  if (cand && !here(cand.address, cand.port)) {
+    const r = await test({ host: cand.address, port: cand.port, key });
+    if (r.ok && sameHost(r.result, known)) return { host: cand.address, port: Number(cand.port), info: r.result };
+  }
+  // UDP broadcast may be blocked: ask the computer name directly.
+  if (known.hostname) {
+    try {
+      const ip = await resolve(known.hostname);
+      if (ip && !here(ip, known.port)) {
+        const r = await test({ host: ip, port: known.port, key });
+        if (r.ok && sameHost(r.result, known)) return { host: ip, port: Number(known.port), info: r.result };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function resolveName(name) {
+  const r = await require('dns').promises.lookup(name, { family: 4 });
+  return r?.address || null;
+}
+
 // Client side: forwards calls to the host and watches it for changes made by other PCs.
-function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, owner, retryDelays = RETRY_DELAYS }) {
-  const base = `http://${host}:${port}`;
+// identity() -> { hostId, hostname } of the main computer we remember; when it stays offline for offlineAfterMs
+// it is searched for (every searchEveryMs) and, if found at another address with the same id and a working code,
+// the remote follows it (onMoved) — no user action.
+function createRemote({
+  host, port, key, getUser, getToken, onChange, onStatus, owner, retryDelays = RETRY_DELAYS,
+  identity, onIdentity, onMoved, discover = discoverHosts, test = testHost, resolve = resolveName,
+  pollMs = 3000, offlineAfterMs = 10000, searchEveryMs = 30000,
+}) {
+  let curHost = host;
+  let curPort = port;
+  let base = `http://${curHost}:${curPort}`;
   let online = null;
   let lastVersion = null;
   let stopped = false;
+  let offlineSince = null;
+  let searching = false;
+  let lastSearchAt = null;
+  let nextSearchAt = 0;
+  let identified = false;
 
   const setOnline = (v) => {
+    if (v === false && offlineSince === null) offlineSince = Date.now();
+    if (v === true) {
+      offlineSince = null;
+      nextSearchAt = 0;
+    }
     if (v !== online) {
       online = v;
       onStatus?.(v);
@@ -155,8 +230,47 @@ function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, 
     }
   }
 
+  // Offline for a while: look for the main computer at another address. Backs off (searchEveryMs) while it is gone.
+  async function search(force = false) {
+    if (stopped || searching || !identity) return false;
+    const now = Date.now();
+    if (!force && (offlineSince === null || now - offlineSince < offlineAfterMs || now < nextSearchAt)) return false;
+    searching = true;
+    let moved = false;
+    try {
+      const known = { ...(identity() || {}), host: curHost, port: curPort };
+      if (known.hostId || known.hostname) {
+        const r = await relocate({ known, key, discover, test, resolve });
+        if (r && !stopped) {
+          curHost = r.host;
+          curPort = r.port;
+          base = `http://${curHost}:${curPort}`;
+          moved = true;
+          onMoved?.({ host: curHost, port: curPort, info: r.info });
+        }
+      }
+    } catch {}
+    searching = false;
+    lastSearchAt = Date.now();
+    nextSearchAt = lastSearchAt + searchEveryMs;
+    return moved;
+  }
+
+  // First good connection: remember who the main computer is (its id and computer name).
+  async function learn() {
+    if (identified || !onIdentity) return;
+    identified = true;
+    try {
+      const ping = await fetch(`${base}/ping`, { signal: AbortSignal.timeout(4000) }).then((r) => r.json());
+      if (ping?.app === 'FCManager') onIdentity(ping);
+    } catch {
+      identified = false;
+    }
+  }
+
   async function poll() {
     if (stopped) return;
+    let again = pollMs;
     try {
       const r = await request('/version', { timeout: 4000 });
       setOnline(r.ok !== false);
@@ -164,16 +278,33 @@ function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, 
         if (lastVersion !== null) onChange?.();
         lastVersion = r.version;
       }
+      if (r.ok !== false) learn();
     } catch {
       setOnline(false);
+      if (await search()) again = 0;
     }
-    if (!stopped) timer = setTimeout(poll, 3000);
+    if (!stopped) timer = setTimeout(poll, again);
   }
   let timer = setTimeout(poll, 0);
 
   return {
     call,
     isOnline: () => online,
+    status: () => ({ online, offlineSince, searching, lastSearchAt, host: curHost, port: curPort, canSearch: !!identity }),
+    // "Try again": check the saved address now and, if it is silent, search for the computer at once.
+    retryNow: async () => {
+      if (stopped) return;
+      try {
+        const r = await request('/version', { timeout: 4000 });
+        setOnline(r.ok !== false);
+      } catch {
+        setOnline(false);
+        if (await search(true)) {
+          clearTimeout(timer);
+          timer = setTimeout(poll, 0);
+        }
+      }
+    },
     stop: () => {
       stopped = true;
       clearTimeout(timer);
@@ -196,4 +327,26 @@ async function testHost({ host, port, key }) {
   }
 }
 
-module.exports = { startHost, discoverHosts, createRemote, testHost, localAddresses };
+// Client: can this PC reach the main computer, and if not, which side is it? items: tcp (HTTP /ping), key
+// (/version with the code), udp (the discovery answer). verdict: ok | badKey | hostFirewall | hostOffline.
+async function checkReach({ host, port, key, hostId }, { discover = discoverHosts, test = testHost } = {}) {
+  const [t, found] = await Promise.all([test({ host, port, key }), discover().catch(() => [])]);
+  const tcp = t.ok || t.error === 'ACCESS_DENIED' ? 'ok' : 'blocked';
+  const key_ = t.ok ? 'ok' : t.error === 'ACCESS_DENIED' ? 'blocked' : 'unknown';
+  const seen = (found || []).some((h) => h.address === host || (hostId && h.hostId === hostId));
+  const udp = seen ? 'ok' : 'blocked';
+  let verdict = 'ok';
+  if (tcp !== 'ok') verdict = seen ? 'hostFirewall' : 'hostOffline'; // it answers UDP but not HTTP: the main PC's firewall
+  else if (key_ === 'blocked') verdict = 'badKey';
+  return {
+    verdict,
+    address: `${host}:${port}`,
+    items: [
+      { id: 'tcp', status: tcp },
+      { id: 'key', status: key_ },
+      { id: 'udp', status: udp },
+    ],
+  };
+}
+
+module.exports = { startHost, discoverHosts, createRemote, testHost, localAddresses, pickHost, relocate, checkReach, DISCOVERY_PORT };

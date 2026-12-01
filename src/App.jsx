@@ -36,6 +36,7 @@ import { UpdateBanner } from './components/Updates';
 import { StopNotice } from './components/StopNotice';
 import { AutomationToasts } from './components/Automations';
 import { AuthGate, useAuth } from './components/Auth';
+import HostUnreachable from './components/HostUnreachable';
 
 // perm: the tick needed to see the menu (see Settings → Users). Settings is always shown (This computer tab).
 // Students opens for anyone who sees students, payments, attendance or contracts (their lists start there).
@@ -124,21 +125,36 @@ function Shell({ appState, setAppState }) {
       setOnline(v !== false);
       if (v) bump();
     });
+    // The main computer got a new address (found again by itself): show the current one.
+    const offMoved = window.fc.onHostMoved?.(() => window.fc.state().then(setAppState));
     return () => {
       window.removeEventListener('fc-local-change', bump);
       offData();
       offConn();
+      offMoved?.();
     };
   }, []);
+
+  // Down for more than 30 s: the "can't reach" screen over the app (an overlay, so open forms keep their text).
+  const isClient = appState.config.mode === 'client';
+  const [downLong, setDownLong] = useState(false);
+  useEffect(() => {
+    if (online) return setDownLong(false);
+    const id = setTimeout(() => setDownLong(true), 30000);
+    return () => clearTimeout(id);
+  }, [online]);
 
   const nav = (page, params = {}) => setRoute({ page, ...params });
 
   return (
     <DataVersion.Provider value={version}>
       <ClubProvider>
-        <AuthGate>
+        <AuthGate appState={appState} setAppState={setAppState}>
           <SignedIn appState={appState} setAppState={setAppState} route={route} nav={nav} online={online} />
         </AuthGate>
+        {isClient && downLong && !online && (
+          <HostUnreachable overlay appState={appState} setAppState={setAppState} onRecovered={() => setDownLong(false)} />
+        )}
       </ClubProvider>
     </DataVersion.Provider>
   );

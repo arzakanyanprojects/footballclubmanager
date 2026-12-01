@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('fc', {
   newAccessKey: () => ipcRenderer.invoke('host:newKey'),
   discover: () => ipcRenderer.invoke('net:discover'),
   testHost: (opts) => ipcRenderer.invoke('net:test', opts),
+  netStatus: () => ipcRenderer.invoke('net:status'),
+  netRetry: () => ipcRenderer.invoke('net:retry'),
+  firewallCheck: () => ipcRenderer.invoke('net:firewallCheck'),
+  firewallFix: () => ipcRenderer.invoke('net:firewallFix'),
+  onHostMoved: on('host-moved'),
   backup: {
     create: () => ipcRenderer.invoke('backup:create'),
     list: () => ipcRenderer.invoke('backup:list'),

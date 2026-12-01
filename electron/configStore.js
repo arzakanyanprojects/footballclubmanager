@@ -13,6 +13,11 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
     return typeof k === 'string' && k ? k : null;
   };
 
+  const readHostId = () => {
+    const h = readJsonSafe(keyFile).data?.hostId;
+    return typeof h === 'string' && h ? h : null;
+  };
+
   // recovered: what had to be put back after a broken file (shown/logged by the caller), e.g. ['config-bak', 'accessKey'].
   function load() {
     const r = readJsonSafe(file);
@@ -31,6 +36,11 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
         recovered.push('accessKey');
       }
     }
+    // The main computer's stable id (client PCs use it to find it again after its address changes).
+    if (config.mode === 'host' && !config.hostId) {
+      const h = readHostId();
+      if (h) config.hostId = h;
+    }
     return { config, recovered };
   }
 
@@ -39,7 +49,8 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
     load,
     save: (config) => writeJsonSafe(file, config),
     readKey,
-    saveKey: (accessKey) => writeJsonSafe(keyFile, { accessKey, savedAt: new Date().toISOString() }),
+    readHostId,
+    saveKey: (accessKey, hostId) => writeJsonSafe(keyFile, { accessKey, hostId: hostId || readHostId() || undefined, savedAt: new Date().toISOString() }),
   };
 }
 
