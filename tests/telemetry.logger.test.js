@@ -1,0 +1,288 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { scrub } = require('../electron/telemetry/scrub');
+const { createLogger } = require('../electron/telemetry/logger');
+
+// Silences console output of the logger under test and records it.
+function muteConsole() {
+  const saved = { error: console.error, warn: console.warn };
+  const calls = { error: [], warn: [] };
+  console.error = (...a) => calls.error.push(a);
+  console.warn = (...a) => calls.warn.push(a);
+  return { calls, restore: () => { console.error = saved.error; console.warn = saved.warn; } };
+}
+
+function setup(opts = {}) {
+  const pushed = [];
+  const queue = { push: (kind, body, level) => { pushed.push({ kind, body, level }); return 'u'; } };
+  const clock = { t: Date.UTC(2026, 11, 2, 10, 0, 0) };
+  const timers = [];
+  const logger = createLogger({
+    queue,
+    appVersion: '1.2.3',
+    enabled: () => true,
+    now: () => clock.t,
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return {}; },
+    ...opts,
+  });
+  return { logger, pushed, clock, timers, queue };
+}
+
+// ---- scrub ----
+
+test('email and phone are removed', () => {
+  const out = scrub('send to ara@example.com failed, phone +374 91 123-456 and (010) 123 456');
+  assert.ok(!out.includes('ara@example.com'));
+  assert.ok(!/123/.test(out));
+  assert.ok(out.includes('<email>'));
+  assert.ok(out.includes('<phone>'));
+});
+
+test('short numbers (ids, counts) are kept', () => {
+  assert.strictEqual(scrub('student 42 of 7'), 'student 42 of 7');
+});
+
+test('Armenian name «Արամ Պետրոսյան» removed', () => {
+  const out = scrub('Student «Արամ Պետրոսյան» not found');
+  assert.ok(!/[\u0531-\u0587]/.test(out));
+  assert.ok(out.includes('<hy>'));
+  assert.ok(out.includes('not found'));
+});
+
+test('SQLite UNIQUE error keeps table name, drops the value', () => {
+  const out = scrub("SQLITE_CONSTRAINT: UNIQUE constraint failed: students.phone (value 'Արամ Պետրոսյան')");
+  assert.ok(out.includes('UNIQUE constraint failed: students.phone'));
+  assert.ok(out.includes("'<v>'"));
+  assert.ok(!out.includes('Արամ'));
+});
+
+test('amounts are removed', () => {
+  for (const s of ['paid 15 000 ֏', 'paid 15000 AMD', 'paid 15,000 դրամ', 'AMD 15000', '֏ 15 000']) {
+    const out = scrub(s);
+    assert.ok(out.includes('<amount>'), s);
+    assert.ok(!/15/.test(out), s);
+  }
+});
+
+test('Windows user profile path loses the user name', () => {
+  const out = scrub('ENOENT C:\\Users\\Ashot.Arzakanyan\\AppData\\Roaming\\fc\\a.db and c:\\users\\Արամ\\x');
+  assert.ok(out.includes('C:\\Users\\<user>\\AppData\\Roaming\\fc\\a.db'));
+  assert.ok(!out.includes('Ashot'));
+  assert.ok(!out.includes('Արամ'));
+});
+
+test('scrub cuts to 2000 characters', () => {
+  assert.strictEqual(scrub('x'.repeat(5000)).length, 2000);
+});
+
+test('scrub does not throw on non-string input', () => {
+  const evil = { toString() { throw new Error('boom'); } };
+  for (const v of [undefined, null, 5, {}, [], Symbol('s'), evil, new Error('mail a@b.am')]) {
+    assert.strictEqual(typeof scrub(v), 'string');
+  }
+  assert.strictEqual(scrub(null), '');
+  assert.ok(!scrub(new Error('mail a@b.am')).includes('a@b.am'));
+});
+
+// ---- logger ----
+
+test('logger pushes an event with area and scrubbed stack', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    const err = new Error('failed for ara@example.com +374911234567');
+    logger.error('payments', 'Receipt save failed', err);
+    assert.strictEqual(pushed.length, 1);
+    const { kind, body, level } = pushed[0];
+    assert.strictEqual(kind, 'event');
+    assert.strictEqual(level, 'error');
+    assert.deepStrictEqual(Object.keys(body).sort(), ['appVersion', 'area', 'at', 'level', 'message', 'stack']);
+    assert.strictEqual(body.area, 'payments');
+    assert.strictEqual(body.message, 'Receipt save failed');
+    assert.strictEqual(body.level, 'error');
+    assert.strictEqual(body.appVersion, '1.2.3');
+    assert.strictEqual(body.at, '2026-12-02T10:00:00.000Z');
+    assert.ok(body.stack.includes('<email>') && body.stack.includes('<phone>'));
+    assert.ok(!body.stack.includes('ara@example.com'));
+  } finally { m.restore(); }
+});
+
+test('logger prints like before: "[area] message" then the error', () => {
+  const m = muteConsole();
+  try {
+    const { logger } = setup();
+    const err = new Error('x');
+    logger.error('db', 'Open failed', err);
+    logger.warn('sms', 'Gateway slow');
+    assert.deepStrictEqual(m.calls.error[0], ['[db] Open failed', err]);
+    assert.deepStrictEqual(m.calls.warn[0], ['[sms] Gateway slow']);
+  } finally { m.restore(); }
+});
+
+test('logger with enabled()=false pushes nothing but still prints', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup({ enabled: () => false });
+    logger.error('db', 'Open failed', new Error('x'));
+    assert.strictEqual(pushed.length, 0);
+    assert.strictEqual(m.calls.error.length, 1);
+  } finally { m.restore(); }
+});
+
+test('logger never throws when queue.push throws (or enabled throws)', () => {
+  const m = muteConsole();
+  try {
+    const { logger } = setup({ queue: { push() { throw new Error('disk full'); } } });
+    assert.doesNotThrow(() => logger.error('db', 'Open failed', new Error('x')));
+    assert.doesNotThrow(() => logger.warn('db', 'Slow', 'text'));
+    const l2 = setup({ enabled: () => { throw new Error('cfg'); } }).logger;
+    assert.doesNotThrow(() => l2.error('db', 'Open failed'));
+    const l3 = createLogger({});
+    assert.doesNotThrow(() => l3.error('db', 'Open failed'));
+  } finally { m.restore(); }
+});
+
+test('the same area+message is sent once per 60 s; repeats are counted into the next event', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock } = setup();
+    logger.error('db', 'Open failed');
+    clock.t += 1000;
+    logger.error('db', 'Open failed');
+    clock.t += 1000;
+    logger.error('db', 'Open failed');
+    logger.error('db', 'Other failed'); // a different message is not suppressed
+    assert.strictEqual(pushed.length, 2);
+    assert.strictEqual(pushed[0].body.stack, null);
+    clock.t += 60000;
+    logger.error('db', 'Open failed', new Error('again'));
+    assert.strictEqual(pushed.length, 3);
+    assert.ok(pushed[2].body.stack.includes('[repeats: 2]'));
+    // counter was reset
+    clock.t += 60000;
+    logger.error('db', 'Open failed');
+    assert.ok(!String(pushed[3].body.stack).includes('repeats'));
+    // console printing is not deduplicated
+    assert.strictEqual(m.calls.error.length, 6);
+  } finally { m.restore(); }
+});
+
+test('window edge: still suppressed at 59.999 s, sent at 60 s', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock } = setup();
+    logger.warn('a', 'Slow');
+    clock.t += 59999;
+    logger.warn('a', 'Slow');
+    assert.strictEqual(pushed.length, 1);
+    clock.t += 1;
+    logger.warn('a', 'Slow');
+    assert.strictEqual(pushed.length, 2);
+  } finally { m.restore(); }
+});
+
+test('cap: at most 30 error events per minute, the rest dropped and reported once', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock, timers } = setup();
+    for (let i = 0; i < 50; i++) logger.error(`area${i}`, 'Failed');
+    assert.strictEqual(pushed.length, 30);
+    assert.ok(pushed.every((p) => p.body.message === 'Failed'));
+    assert.strictEqual(timers.length, 1, 'one summary timer per window');
+    clock.t += 60000;
+    logger.error('area0', 'Failed');
+    // dropped summary + the new event
+    const dropped = pushed.filter((p) => p.body.message === 'events dropped');
+    assert.strictEqual(dropped.length, 1);
+    assert.strictEqual(dropped[0].level, 'warn');
+    assert.strictEqual(dropped[0].body.area, 'telemetry');
+    assert.ok(dropped[0].body.stack.includes('dropped: 20'));
+    assert.strictEqual(pushed.length, 32);
+  } finally { m.restore(); }
+});
+
+test('cap: dropped summary is sent by the timer even if no more events come, and by flush()', () => {
+  const m = muteConsole();
+  try {
+    const a = setup();
+    for (let i = 0; i < 35; i++) a.logger.error(`area${i}`, 'Failed');
+    a.timers[0].fn();
+    const dropped = a.pushed.filter((p) => p.body.message === 'events dropped');
+    assert.strictEqual(dropped.length, 1);
+    assert.ok(dropped[0].body.stack.includes('dropped: 5'));
+    a.timers[0].fn();
+    assert.strictEqual(a.pushed.filter((p) => p.body.message === 'events dropped').length, 1);
+
+    const b = setup();
+    for (let i = 0; i < 31; i++) b.logger.error(`area${i}`, 'Failed');
+    b.logger.flush();
+    b.logger.flush();
+    assert.strictEqual(b.pushed.filter((p) => p.body.message === 'events dropped').length, 1);
+  } finally { m.restore(); }
+});
+
+test('dev guard warns once when a message looks variable', () => {
+  const m = muteConsole();
+  try {
+    const { logger } = setup({ dev: true });
+    logger.error('db', 'Student 123456 not found');
+    logger.error('db', 'Row 5f3a9c1e2b missing');
+    logger.error('db', 'Fixed text');
+    const guard = m.calls.warn.filter((c) => String(c[0]).startsWith('[telemetry]'));
+    assert.strictEqual(guard.length, 1);
+    assert.strictEqual(guard[0][0], '[telemetry] message should be fixed text');
+
+    const m2calls = m.calls.warn.length;
+    const prod = setup({ dev: false }).logger;
+    prod.error('db', 'Student 123456 not found');
+    assert.strictEqual(m.calls.warn.filter((c) => String(c[0]).startsWith('[telemetry]')).length, 1);
+    assert.ok(m.calls.warn.length === m2calls);
+  } finally { m.restore(); }
+});
+
+test('personal data never reaches the queue (20 realistic messages)', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    const cases = [
+      { raw: ['Արամ', 'Պետրոսյան'], msg: 'Save failed', err: "SQLITE_CONSTRAINT: UNIQUE constraint failed: students.name ('Արամ Պետրոսյան')" },
+      { raw: ['Մարիամ', 'Գրիգորյան'], msg: 'Student lookup failed', err: 'Not found: Մարիամ Գրիգորյան' },
+      { raw: ['091123456'], msg: 'SMS send failed', err: 'Gateway rejected number 091123456' },
+      { raw: ['+374 91 123456', '123456'], msg: 'SMS send failed', err: 'Bad number +374 91 123456' },
+      { raw: ['(010) 556 677', '556 677'], msg: 'Call failed', err: 'Cannot call (010) 556 677' },
+      { raw: ['parent.hovsepyan@gmail.com'], msg: 'Mail failed', err: 'SMTP 550 for parent.hovsepyan@gmail.com' },
+      { raw: ['coach_tigran@mail.ru'], msg: 'Mail failed 2', err: 'rcpt coach_tigran@mail.ru unknown' },
+      { raw: ['15 000', '15000'], msg: 'Payment failed', err: 'Amount 15 000 ֏ is not allowed' },
+      { raw: ['25000'], msg: 'Payment rejected', err: 'sum 25000 AMD > balance' },
+      { raw: ['12,500'], msg: 'Receipt failed', err: 'total 12,500 դրամ' },
+      { raw: ['Տիգրան'], msg: 'Group save failed', err: "NOT NULL constraint failed: groups.coach 'Տիգրան Սարգսյան'" },
+      { raw: ['Davit Sargsyan'], msg: 'Export failed', err: "UNIQUE constraint failed: students.full_name ('Davit Sargsyan')" },
+      { raw: ['Ashot.Arzakanyan'], msg: 'Backup failed', err: 'ENOENT C:\\Users\\Ashot.Arzakanyan\\AppData\\Roaming\\fc\\backup.db' },
+      { raw: ['Լուսինե'], msg: 'Backup failed 2', err: 'EPERM C:\\Users\\Լուսինե\\Desktop\\fc.db' },
+      { raw: ['Գոռ', 'Հակոբյան', '077445566'], msg: 'Import row failed', err: 'Row: Գոռ Հակոբյան, 077445566' },
+      { raw: ['nare@example.org', '098 77 66 55'], msg: 'Import row failed 2', err: 'nare@example.org / 098 77 66 55' },
+      { raw: ['Վահագն'], msg: 'Attendance save failed', err: new Error("FOREIGN KEY constraint failed near 'Վահագն'") },
+      { raw: ['ani.m@yahoo.com'], msg: 'Contact save failed', err: new Error('Invalid email ani.m@yahoo.com') },
+      { raw: ['Tatevik Hakobyan', '+37494111222'], msg: 'Contact failed', err: new Error("Duplicate 'Tatevik Hakobyan' phone +37494111222") },
+      { raw: ['Հայկ', '4 500', '094-22-33-44'], msg: 'Debt report failed', err: 'Հայկ owes 4 500 AMD, call 094-22-33-44' },
+    ];
+    assert.strictEqual(cases.length, 20);
+    cases.forEach((c, i) => logger.error(`area${i}`, c.msg, c.err));
+    assert.strictEqual(pushed.length, 20);
+    const wire = JSON.stringify(pushed);
+    for (const c of cases) {
+      for (const r of c.raw) assert.ok(!wire.includes(r), `leaked: ${r}`);
+    }
+    assert.ok(!/[\u0531-\u0587]/.test(wire.replace(/\\u[0-9a-f]{4}/gi, '')), 'no Armenian letters');
+  } finally { m.restore(); }
+});
+
+test('personal data in the message argument and in the area is scrubbed too', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    logger.error('db', 'Failed for ara@example.com / Արամ / 091123456');
+    const wire = JSON.stringify(pushed[0].body);
+    assert.ok(!wire.includes('ara@example.com') && !wire.includes('Արամ') && !wire.includes('091123456'));
+  } finally { m.restore(); }
+});
