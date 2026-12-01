@@ -35,8 +35,30 @@ main PC, connected secondary PCs, licences, database sizes, metrics and stats.
   heartbeats just show "last seen", queued data is sent when back online.
 - **Privacy:** counts and sizes only — no student/parent names, phones, amounts per person.
 - **Security:** HTTPS, login with a strong password + 2FA for us, never public.
-- Later: actions from this page (issue / renew a licence, extend a demo, start a support
-  request, push a club's update) — each one logged.
+- Later: other actions from this page (start a support request, push a club's update) — each one
+  logged.
+
+### Licence management from the platform (owner asked, 2026-12-01)
+- **Create:** new club → club ID, name, type (demo / paid), number of PCs, features, start and
+  expiry date → the server signs the licence. The club's data key is created once here (see the
+  licence item) and never changes.
+- **Renew / extend:** new expiry date (e.g. +1 year); extend a demo by N days; upgrade (more PCs,
+  more features). Same club, same data key, so all backups stay readable.
+- **Move to a new PC:** when a club's PC dies (it happened to us in 2026-11), release the old PC
+  and allow the new one, without a new licence.
+- **Suspend / revoke:** e.g. not paid. The app goes read-only (same as an expired demo), data
+  is never deleted.
+- **History per club:** every licence issued, renewed, changed, who did it and when.
+- **Optional later:** payment record per licence (paid on, amount, invoice), reminders to us
+  before a licence expires so we contact the club in time.
+- **How the new licence reaches the club:** automatically with the next heartbeat when the main
+  PC is online; if the club has no internet, we give them a licence code/file to enter by hand.
+  Revoking only takes effect when the app next goes online — after N days offline the app asks to
+  connect (decide N with the owner; power cuts often take the internet down too).
+- **Security — the signing key is the most important secret:** whoever has it can make licences.
+  Keep it off the public web server if possible (a separate signing service or hardware key),
+  back it up offline, 2FA for platform logins, every licence action logged. Losing it would
+  mean every club needs a new licence.
 
 ---
 
