@@ -7,6 +7,9 @@ export function mapDiagnosticsError(code) {
   if (s === 'URL') return 'diag.errUrl';
   const m = /^HTTP (\d{3})$/.exec(s);
   if (m && Number(m[1]) >= 500) return 'diag.errServer';
+  if (m && Number(m[1]) >= 400) return 'diag.errRejected';
+  if (s === 'REFUSED' || s === 'BAD_REPLY') return 'diag.errRejected';
+  if (s === 'TIMEOUT') return 'diag.errSlow';
   return 'diag.errGeneric';
 }
 

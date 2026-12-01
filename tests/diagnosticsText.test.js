@@ -8,8 +8,8 @@ test('mapDiagnosticsError maps codes to friendly keys, never raw text', async ()
   assert.strictEqual(mapDiagnosticsError(''), null);
   assert.strictEqual(mapDiagnosticsError('URL'), 'diag.errUrl');
   assert.strictEqual(mapDiagnosticsError('HTTP 503'), 'diag.errServer');
-  assert.strictEqual(mapDiagnosticsError('HTTP 404'), 'diag.errGeneric');
-  assert.strictEqual(mapDiagnosticsError('BAD_REPLY'), 'diag.errGeneric');
+  for (const c of ['HTTP 401', 'HTTP 403', 'HTTP 404', 'REFUSED', 'BAD_REPLY']) assert.strictEqual(mapDiagnosticsError(c), 'diag.errRejected');
+  assert.strictEqual(mapDiagnosticsError('TIMEOUT'), 'diag.errSlow');
   assert.strictEqual(mapDiagnosticsError('ECONNREFUSED https://x.example/?token=abc'), 'diag.errGeneric');
 });
 

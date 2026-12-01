@@ -368,29 +368,38 @@ function DiagnosticsSettings() {
   const canEdit = useAuth().can('settings.network');
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
+  const gen = useRef(0); // bumped by every toggle: a poll that was in flight before it is stale and ignored
   useEffect(() => {
     let alive = true;
+    let timer = null;
+    // The next poll is scheduled only after this one finished (no overlapping calls).
     const load = async () => {
+      const mine = gen.current;
       try {
         const r = await window.fc.diagnostics.get();
-        if (alive && r && typeof r === 'object' && !('error' in r && r.ok === false)) setD(r);
+        if (alive && mine === gen.current && r && typeof r === 'object' && r.ok !== false) setD(r);
       } catch {}
+      if (alive) timer = setTimeout(load, 10000);
     };
     load();
-    const id = setInterval(load, 10000);
     return () => {
       alive = false;
-      clearInterval(id);
+      clearTimeout(timer);
     };
   }, []);
   if (!d || !d.available) return null;
   const st = diagnosticsStatus(d);
   const toggle = async (enabled) => {
+    gen.current++;
     setBusy(true);
     try {
       const r = await window.fc.diagnostics.set({ enabled });
-      if (r && r.ok === false) toast.error(t(`error.${r.error || 'FORBIDDEN'}`));
-      else if (r && typeof r === 'object') setD(r);
+      gen.current++;
+      if (r && r.ok === false) {
+        const key = `error.${r.error || 'FORBIDDEN'}`;
+        const msg = t(key);
+        toast.error(msg === key ? t('error.INTERNAL') : msg);
+      } else if (r && typeof r === 'object') setD(r);
     } catch {
       toast.error(t('error.FORBIDDEN'));
     } finally {
@@ -416,12 +425,6 @@ function DiagnosticsSettings() {
           <dl className="kv">
             <dt>{t('diag.lastSent')}</dt>
             <dd>{st.lastSent || t('diag.lastNever')}</dd>
-            {st.waiting && (
-              <>
-                <dt>{t('diag.waiting')}</dt>
-                <dd>—</dd>
-              </>
-            )}
             {st.errorKey && (
               <>
                 <dt>{t('diag.lastError')}</dt>
@@ -430,6 +433,7 @@ function DiagnosticsSettings() {
             )}
           </dl>
         )}
+        {d.enabled && st.waiting && <div className="small muted">{t('diag.waiting')}</div>}
       </div>
     </div>
   );
