@@ -21,6 +21,16 @@ test('pickHost: never takes a host with a different id, even with the same compu
   assert.strictEqual(pickHost(found, { hostId: 'id-1', hostname: 'MAIN-PC' }), null);
 });
 
+test('pickHost: two hosts answering with the same id is ambiguous → null', () => {
+  const found = [H1, { ...H1, address: '192.168.1.51' }];
+  assert.strictEqual(pickHost(found, { hostId: 'id-1', hostname: 'MAIN-PC' }), null);
+});
+
+test('firewall script: curly quotes are doubled like straight ones', () => {
+  const s = firewall.buildFixScript({ exe: 'C:\\a\u2018b\u2019c\u201Ad\u201Be\'f\\fc.exe', tcpPort: 47800, udpPort: 47801 });
+  assert.ok(s.includes("'C:\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be''f\\fc.exe'"));
+});
+
 test('pickHost: falls back to the computer name when ids are missing, only if it is unambiguous', () => {
   const old = { address: '10.0.0.7', port: 47800, host: 'main-pc' }; // an older host without hostId
   assert.strictEqual(pickHost([old], { hostId: 'id-1', hostname: 'MAIN-PC' }), old);

@@ -128,7 +128,8 @@ async function check({ exe, tcpPort, udpPort, addresses = [], hostRunning = true
 
 // The elevated part: delete our old rules, add inbound allow rules for the exe (TCP + UDP, private + domain networks).
 function buildFixScript({ exe, tcpPort, udpPort }) {
-  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+  // PowerShell also treats the curly quotes (U+2018, U+2019, U+201A, U+201B) as single quotes: double them too.
+  const q = (s) => `'${String(s).replace(/['‘’‚‛]/g, (c) => c + c)}'`;
   const tcp = Number(tcpPort);
   const udp = Number(udpPort);
   if (!Number.isInteger(tcp) || !Number.isInteger(udp) || tcp < 1 || udp < 1 || tcp > 65535 || udp > 65535) throw new Error('BAD_PORT');

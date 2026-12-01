@@ -9,6 +9,8 @@ const path = require('path');
 
 const DEBOUNCE_MS = 15 * 1000;
 const KEEP_MANUAL = 30;
+const KEEP_DAILY = 30;
+const KEEP_HOURLY = 48;
 const TIMED = /^fcmanager-.*-(daily|hourly|auto)\.db$/;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -51,13 +53,15 @@ function copyReplace(src, destFile) {
   return destFile;
 }
 
-function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30 }) {
+// blocked(): true while the live database is known to be damaged — then nothing is copied over the good backups.
+function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, blocked = () => false }) {
   let timer = null;
   // Start «changed»: after a restart (often a power cut) the first hour gets a restore point and a cloud copy.
   let changedHourly = true;
   let changedCloud = true;
 
   function snapshot(file) {
+    if (blocked()) throw new Error('DB_DAMAGED');
     const db = getDb();
     if (!db) throw new Error('Backups are made on the host PC');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -122,6 +126,8 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30 }) {
     }
     const limit = now().getTime() - keepDays * 24 * 3600 * 1000;
     const manual = [];
+    const daily = [];
+    const hourly = [];
     for (const name of names) {
       const file = path.join(dir, name);
       let st;
@@ -133,10 +139,22 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30 }) {
       if (name.endsWith('.tmp')) {
         if (st.mtimeMs < now().getTime() - 24 * 3600 * 1000) fs.rmSync(file, { force: true });
       } else if (TIMED.test(name)) {
-        if (st.mtimeMs < limit) fs.rmSync(file, { force: true });
+        const entry = { file, at: st.mtimeMs };
+        if (/-daily\.db$/.test(name)) daily.push(entry);
+        else if (/-hourly\.db$/.test(name)) hourly.push(entry);
+        else if (st.mtimeMs < limit) fs.rmSync(file, { force: true });
       } else if (/^fcmanager-.*\.db$/.test(name)) {
         manual.push({ file, at: st.mtimeMs });
       }
+    }
+    // The newest 48 hourly and 30 daily files stay whatever their age (clock jumps, long breaks); age only counts beyond them.
+    for (const [list, keep] of [[daily, KEEP_DAILY], [hourly, KEEP_HOURLY]]) {
+      list
+        .sort((a, b) => b.at - a.at)
+        .slice(keep)
+        .forEach((m) => {
+          if (m.at < limit) fs.rmSync(m.file, { force: true });
+        });
     }
     manual
       .sort((a, b) => b.at - a.at)
@@ -145,6 +163,7 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30 }) {
   }
 
   function latest() {
+    if (blocked()) throw new Error('DB_DAMAGED');
     const file = dailyPath();
     if (timer || !fs.existsSync(file)) return writeDaily();
     return file;
@@ -172,4 +191,13 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30 }) {
   return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop };
 }
 
-module.exports = { createBackups, copyReplace };
+// Cloud daily copies: fcmanager-YYYY-MM-DD-cloud.db. Returns the names to delete — only names of exactly that
+// shape, beyond the newest `keep` (by name). Anything else (fcmanager-latest.db, the user's own files) is never returned.
+const CLOUD_DAILY_RE = /^fcmanager-\d{4}-\d{2}-\d{2}-cloud\.db$/;
+const cloudDailyName = (d = new Date()) => `fcmanager-${day(d)}-cloud.db`;
+function cloudDailyToDelete(names, keep = 14) {
+  const matching = [...new Set((names || []).filter((n) => typeof n === 'string' && CLOUD_DAILY_RE.test(n)))].sort().reverse();
+  return matching.slice(Math.max(0, keep));
+}
+
+module.exports = { createBackups, copyReplace, cloudDailyToDelete, cloudDailyName, CLOUD_DAILY_RE };
