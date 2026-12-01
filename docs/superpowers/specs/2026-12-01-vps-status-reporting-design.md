@@ -1,6 +1,6 @@
 # Our server, step 0 + 1: secure panel and club status reporting — design
 
-**Date:** 2026-12-01 · **Owner:** Ashot · **Status:** draft for approval
+**Date:** 2026-12-01 · **Owner:** Ashot · **Status:** approved
 **Backlog items:** "Admin platform" (screens 1 and alerts) and "Background reporting of logs and app
 errors" in `docs/BACKLOG.md` (branch `backlog`).
 
@@ -222,9 +222,15 @@ login failures. First user is created with a command on the VPS (no sign-up page
 Our own new Telegram bot (made by Ashot with BotFather), token in the server env file, sent to
 Ashot's chat. Checked every minute:
 
-- main PC of an approved club not seen for **> 1 hour** (one message when it goes silent, one when
-  it's back; quiet hours not applied — we want to know);
-- no successful local backup for **> 26 hours**;
+**Club PCs are not on all the time** (owner, 2026-12-01: switched off at night / on days off). So
+each club has **working hours** in the panel (per weekday, e.g. Mon–Sat 09:00–22:00, Armenia time;
+default Mon–Sun 09:00–22:00 until set), and the PC-related alerts only fire inside them:
+
+- main PC of an approved club not seen for **> 1 hour during working hours** (one message when it
+  goes silent, one when it's back); going quiet outside working hours is normal and never alerts;
+- **"main PC didn't start today"**: not seen by **1 hour after opening** on a working day;
+- no successful local backup **during the last working day the PC was on** (not a fixed 26 h,
+  so weekends and days off don't alert);
 - free disk on a club PC **< 2 GB**;
 - a **new kind of error** (area + message never seen before) or the same error > 20 times/hour;
 - a new club/PC waiting for approval.
@@ -253,6 +259,9 @@ Each alert is sent once per problem (not every minute) and logged in the panel.
 - Own server (approach A).
 - Panel: only Ashot, from his PC; more users maybe in future.
 - No second backup place for now.
+- Club PCs are not on all the time → alerts follow each club's working hours (7.5).
+- Domain: bought by the owner later; the server is built and tested first, the domain is
+  connected when it exists. Design approved with "build it" (2026-12-01).
 - Pyunik releases need the owner's OK (version bump, build, release).
 
 ## 9. Claude's calls (owner can change any)
