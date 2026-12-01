@@ -5,6 +5,75 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## Updates from our own server, then make the GitHub repo private
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
+
+### What we want
+The app downloads updates from our VPS instead of GitHub Releases, so the GitHub repository can
+be made private.
+
+### Today
+`electron/updater.js` uses electron-updater with `build.publish` = GitHub provider
+(`arzakanyanprojects/footballclubmanager`), checks every 30 min, downloads in the background,
+installs after a 3-minute warning. Releases are published with `gh release create`.
+
+### Design notes
+- Switch `build.publish` to the **`generic` provider** with a URL on our server
+  (e.g. `https://updates.<domain>/fcmanager/`). The server only has to serve static files:
+  `latest.yml`, the `.exe` and its `.blockmap` (HTTPS required).
+- Release step: `npm run dist`, then upload those 3 files to the server (upload the exe and
+  blockmap first, `latest.yml` **last**, so clients never see a version whose files are missing).
+  Keep older versions on the server for rollback.
+- **Order matters — do not make the repo private first.** Versions up to 1.8.2 look for updates on
+  GitHub. If the repo goes private before they update, they can never update again (someone would
+  have to reinstall by hand at the club). Plan:
+  1. release a version that points at our server (and keep publishing it on GitHub too);
+  2. wait until every club PC shows that version (the log/status reporting item below can confirm);
+  3. only then make the repo private.
+- Later, with licences: the update server can require a valid licence (per-club token in the
+  request header) and offer different channels (stable / test) per club.
+- Note: a private repo hides the source on GitHub, but the installed app's JS (in `app.asar`) is
+  still readable by anyone with the installer — see the copy-protection caveat in the licence item.
+- Power-cut safety: electron-updater already verifies the download hash (sha512 in `latest.yml`)
+  before installing; keep it that way.
+
+---
+
+## Background reporting of logs and app errors to our server
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** medium
+
+### What we want
+A background worker in the app that sends logs and app errors to our VPS, so we see problems at
+the clubs without someone calling us or sending screenshots.
+
+### Today
+Errors only go to `console.error` (e.g. `[backup] failed`, `[restore] failed`, `[host] could not
+start LAN server` in `electron/main.js`). In the installed app nobody sees them and they are lost.
+There is no log file and no `uncaughtException` / `unhandledRejection` handler.
+
+### Design notes
+- **Local log first:** a small logger in the main process writing to a log file in the data folder
+  (rotating, e.g. 7 days / a few MB), and catching `uncaughtException`, `unhandledRejection`,
+  renderer crashes (`render-process-gone`) and React errors (error boundary → IPC to main).
+  Client PCs log too and send through the host or directly.
+- **Outbox → send:** entries go into a local queue (like the email/Telegram `outbox`) and a
+  background timer sends them in batches to the VPS over HTTPS. If there is no internet (power
+  cuts), they wait and are sent later; nothing is lost and nothing blocks the app.
+- **What is sent:** time, app version, PC role (host/client), Windows version, level, area
+  (`backup`, `hdm`, `network`…), message, stack trace. Plus a small heartbeat (version, last
+  backup time, disk space) so we can see which clubs are on old versions or stopped backing up.
+- **Privacy:** no student/parent names, phones, amounts or receipt contents in logs — strip them or
+  send only IDs. Club identity = licence/club ID once licences exist (anonymous install ID until
+  then). Settings switch to see what is sent.
+- **Server side:** an HTTPS endpoint that stores entries per club, simple page to browse them, and
+  alerts (Telegram to us) for new error types or a club whose backups stopped.
+- Power-cut safety: the log file is append-only and the queue lives in SQLite, so a cut can lose
+  at most the last line, never corrupt the database.
+
+---
+
 ## VPS: encrypted club backups, tied to licences
 
 **Added:** 2026-12-01 · **Status:** idea, not designed · **Size:** large (licence + crypto + server)
