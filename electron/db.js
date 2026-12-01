@@ -547,6 +547,9 @@ const MIGRATIONS = [
      at     INTEGER NOT NULL
    ) WITHOUT ROWID;
    CREATE INDEX rpc_requests_at ON rpc_requests (at);`,
+  // v41: the part of the month a monthly payment was for (the club's closure / holidays, or chosen by hand), e.g.
+  // 0.5; NULL = the whole month. The ՀԴՄ receipt prints it as the monthly fee × the part (30000.00 × 0.500).
+  `ALTER TABLE charges ADD COLUMN month_part REAL;`,
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

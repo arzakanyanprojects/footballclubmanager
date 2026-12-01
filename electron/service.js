@@ -227,6 +227,13 @@ function createService(db, { onWrite, getNotify } = {}) {
     const free = new Set([1, ...(freeHalves(parseHolidays(settings().holidays)).get(period) || [])]);
     return Math.round((Number(fee) * (100 - 50 * free.size)) / 100);
   };
+  // The part of the month (0–1) a student pays for a month: holidays, and joining on the 16th or later.
+  const studentPart = (period, joinDate) => studentFee(100, period, joinDate) / 100;
+  // The part of a month chosen by hand on a payment: 0 < part < 1 (3 decimals), else null (by the holidays).
+  const manualPart = (v) => {
+    const n = Math.round(Number(v) * 1000) / 1000;
+    return v != null && v !== '' && v !== 'auto' && n > 0 && n <= 1 ? n : null;
+  };
   // The joining month of late joiners gets its half price (unpaid system fees only).
   function priceJoinMonths(studentId = null) {
     for (const c of all(
@@ -2317,11 +2324,16 @@ function createService(db, { onWrite, getNotify } = {}) {
 
     // Records the monthly fee as paid for the chosen months (YYYY-MM): settles the month's charge if it
     // exists (with the amount received), or creates it already paid. Months already paid are skipped.
-    'charges.payMonths': ({ studentId, periods, amount, method, paidAt, note, absenceFrom, absenceTo }, ctx) => {
+    // part: the part of each month paid for, chosen by hand (e.g. 0.5); empty / 'auto' = by the holidays in the
+    // settings (and joining late). A part-month payment pays that month in full; month_part keeps the part for
+    // the ՀԴՄ receipt (monthly fee × part).
+    'charges.payMonths': ({ studentId, periods, amount, method, paidAt, note, absenceFrom, absenceTo, part }, ctx) => {
       const st = one('SELECT monthly_fee, join_date FROM students WHERE id = :id', { id: studentId });
       if (!st) throw new AppError('NOT_FOUND');
       const fee = blank(amount) ? st.monthly_fee : int(amount);
       if (!(fee > 0)) throw new AppError('AMOUNT_REQUIRED');
+      // Part of a month chosen by hand takes less than the month's fee: like a discount, «payments.waive».
+      if (manualPart(part) != null && manualPart(part) < 1 && !may(ctx, 'payments.waive')) throw new AppError('FORBIDDEN');
       const dueDay = pad(int(settings().due_day, 15));
       const absence = absenceRange(absenceFrom, absenceTo);
       const paid = {
@@ -2344,18 +2356,28 @@ function createService(db, { onWrite, getNotify } = {}) {
         // price such as the championship groups' August 2026 at 27 000) — unless another fee was typed in.
         const billed = existing?.status === 'unpaid' ? one('SELECT amount, excused_by FROM charges WHERE id = :id', { id: existing.id }) : null;
         if (billed && (billed.excused_by || fee === Number(st.monthly_fee))) paid.amount = billed.amount;
+        const auto = studentPart(period, st.join_date);
+        const chosen = manualPart(part);
+        if (chosen != null) {
+          paid.amount = Math.round(fee * chosen);
+          paid.monthPart = chosen < 1 ? chosen : null;
+        } else {
+          // By the holidays — only while the month costs exactly that part (not an application's half or a special price).
+          paid.monthPart = auto < 1 && paid.amount === Math.round(fee * auto) ? auto : null;
+        }
         if (existing) {
           run(
             `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user,
-                    note = IFNULL(:note, note), absence_from = IFNULL(:absFrom, absence_from), absence_to = IFNULL(:absTo, absence_to)
+                    note = IFNULL(:note, note), absence_from = IFNULL(:absFrom, absence_from), absence_to = IFNULL(:absTo, absence_to),
+                    month_part = :monthPart
              WHERE id = :id`,
             { id: existing.id, ...paid }
           );
           done.push(existing.id);
         } else {
           const r = run(
-            `INSERT INTO charges (student_id, kind, period, amount, due_date, status, paid_at, method, note, absence_from, absence_to, created_by, paid_by)
-             VALUES (:studentId, 'monthly', :period, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :user, :user)`,
+            `INSERT INTO charges (student_id, kind, period, amount, due_date, status, paid_at, method, note, absence_from, absence_to, month_part, created_by, paid_by)
+             VALUES (:studentId, 'monthly', :period, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :monthPart, :user, :user)`,
             { studentId, period, dueDate: `${period}-${dueDay}`, ...paid }
           );
           done.push(Number(r.lastInsertRowid));

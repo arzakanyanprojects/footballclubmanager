@@ -23,6 +23,9 @@ const DEFAULTS = {
   // The receipt line, as on the club's existing receipts: «Ուսումնամարզական ծառայություն», Դաս. 85.51, Ն/Կ 1.7.6, 1 ամիս.
   productName: 'Ուսումնամարզական ծառայություն',
   adgCode: '85.51',
+  // Part of a month (the club's closure / holidays, joining mid-month): the full monthly fee × the part of the
+  // month («30000.00 × 0.500»), under its own activity code.
+  partAdgCode: '85.60',
   productCode: '1.7.6',
   // Championship teams («Առաջնության թիմ» groups) have their own receipt line.
   champProductName: 'Ուսումնամարզական ծառայություն առաջնության թիմ',
@@ -247,15 +250,7 @@ async function printReceipt(settings, receipt, nextTestNo) {
     const r = await session(settings, async (op) => {
       if (!settings.dep) throw new HdmError('HDM_NOT_CONFIGURED', 'dep');
       const dep = Number(settings.dep);
-      const item = (i) => ({
-        dep,
-        qty: 1,
-        ...discounted(i),
-        productCode: line.code,
-        productName: line.name,
-        adgCode: String(settings.adgCode || DEFAULTS.adgCode),
-        unit: line.unit,
-      });
+      const item = (i) => receiptItem(settings, line, dep, i);
       const body = {
         mode: 2,
         paidAmount: card ? 0 : total,
@@ -306,6 +301,41 @@ function discounted(i) {
   const pct = round2(((full - amount) / full) * 100);
   if (pct > 0 && pct < 100 && ceil2(full - (full * pct) / 100) === amount) return { price: full, discount: pct, discountType: 1 };
   return { price: full, discount: round2(full - amount), discountType: 4 };
+}
+
+// One item of the fiscal receipt. A whole month: price (and the discount), quantity 1, the usual activity code
+// (85.51). Part of a month: the monthly fee × the part (quantity 0.500), under the part-month code (85.60).
+function receiptItem(settings, line, dep, i) {
+  const part = partOf(i);
+  return {
+    dep,
+    qty: part || 1,
+    ...(part ? partDiscounted(i, part) : discounted(i)),
+    productCode: line.code,
+    productName: line.name,
+    adgCode: String((part ? settings.partAdgCode || DEFAULTS.partAdgCode : settings.adgCode) || DEFAULTS.adgCode),
+    unit: line.unit,
+  };
+}
+
+// The part of the month a line is for (0 < part < 1, 3 decimals), or 0 for a whole month / not a monthly fee.
+const round3 = (n) => Math.round(Number(n) * 1000) / 1000;
+function partOf(i) {
+  const part = round3(i?.part);
+  return part > 0 && part < 1 && Number(i.monthPrice) > 0 ? part : 0;
+}
+
+// A part-month line: price = the full monthly fee, quantity = the part of the month: 30000.00 × 0.500 = 15000.
+// A discount on top (e.g. a 50% category) is counted from that line's sum, as for a whole month («Զեղչ 50.00 %»).
+// If fee × part does not come to the amount (an odd fee typed in), the price is the amount ÷ part instead.
+function partDiscounted(i, part) {
+  const amount = round2(i.amount);
+  const price = round2(i.monthPrice);
+  const gross = ceil2(price * part);
+  if (!(gross > amount)) return { price: gross === amount ? price : round2(amount / part) };
+  const pct = round2(((gross - amount) / gross) * 100);
+  if (pct > 0 && pct < 100 && ceil2(gross - (gross * pct) / 100) === amount) return { price, discount: pct, discountType: 1 };
+  return { price, discount: round2(gross - amount), discountType: 4 };
 }
 
 // «Ստուգել կապը»: the device's operators and departments (password only), then an operator login.
@@ -366,4 +396,7 @@ async function action(settings, { kind, receiptNo, crn }) {
 
 module.exports = {
   discounted,
+  partOf,
+  partDiscounted,
+  receiptItem,
   lineFor, DEFAULTS, printReceipt, testConnection, action, _protocol: { passwordKey, encrypt, decrypt, MAGIC, VERSION } };

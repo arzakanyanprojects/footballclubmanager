@@ -122,7 +122,13 @@ function ReceiptModal({ job, test, operator, onClose }) {
     setState('printing');
     setError(null);
     const r = await window.fc.hdmPrint({
-      items: job.items.map(({ label, amount, fullPrice }) => ({ label, amount: Number(amount), ...(Number(fullPrice) > Number(amount) ? { fullPrice: Number(fullPrice) } : {}) })),
+      items: job.items.map(({ label, amount, fullPrice, part, monthPrice }) => ({
+        label,
+        amount: Number(amount),
+        ...(Number(fullPrice) > Number(amount) ? { fullPrice: Number(fullPrice) } : {}),
+        // Part of a month: printed as the monthly fee × the part (30000.00 × 0.500).
+        ...(Number(part) > 0 && Number(part) < 1 && Number(monthPrice) > 0 ? { part: Number(part), monthPrice: Number(monthPrice) } : {}),
+      })),
       champ: !!job.champ,
       service: job.service || null,
       total,
@@ -506,6 +512,9 @@ export function HdmSettings({ settings, onChange }) {
               <div className="grid-2">
                 <Field label={t('hdm.adgCode')}>{input('adgCode', { placeholder: '85.51', value: s.adgCode ?? '85.51' })}</Field>
                 <Field label={t('hdm.unit')}>{input('unit', { placeholder: 'ամիս', value: s.unit ?? 'ամիս' })}</Field>
+                <Field label={t('hdm.partAdgCode')} hint={t('hdm.partAdgCodeHint')}>
+                  {input('partAdgCode', { placeholder: '85.60', value: s.partAdgCode ?? '85.60' })}
+                </Field>
               </div>
             </div>
           </div>
