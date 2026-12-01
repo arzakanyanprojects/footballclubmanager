@@ -26,14 +26,15 @@ function startServer() {
       let body = null;
       try { body = JSON.parse(Buffer.concat(chunks).toString() || 'null'); } catch { body = '__bad__'; }
       const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1] || null;
-      const call = { path: req.url, method: req.method, body, bearer, headers: req.headers };
+      const call = { path: req.url, method: req.method, body, bearer, headers: req.headers, size: Buffer.concat(chunks).length };
       s.calls.push(call);
-      const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      const send = (status, obj, headers) => { res.writeHead(status, { 'content-type': 'application/json', ...(headers || {}) }); res.end(JSON.stringify(obj)); };
       const ov = s.override && s.override(req.url, call);
       if (ov === 'close') { req.socket.destroy(); return; }
       if (ov === 'hang') return;
       if (ov === 'garbage') { res.writeHead(200); res.end('<<<not json>>>'); return; }
-      if (ov && ov.noStore !== true && ov.status) return send(ov.status, ov.body || {});
+      if (ov === 'html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>captive portal</html>'); return; }
+      if (ov && ov.status) return send(ov.status, ov.body || {}, ov.headers);
       const afterStore = ov && ov.closeAfterStore;
       if (req.url === '/v1/register') {
         s.registers.push(body);
@@ -530,5 +531,192 @@ test('400 on an events batch: rows that can never be accepted are dropped one by
   await e.sender.flushNow();
   assert.strictEqual(e.queue.take(100).filter((r) => r.kind === 'event').length, 0);
   assert.ok(u1 && u2);
+  e.cleanup();
+}));
+
+// ---- hardening (AR9) ----
+
+const evCalls = (srv) => srv.calls.filter((c) => c.path === '/v1/events');
+const memQueue = () => createFileQueue(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-snd-')), 'q.json'), { debounceMs: 3600000, setTimer: () => 0, clearTimer: () => {}, maxRows: 100000, maxBytes: 100 * 1024 * 1024 });
+const events = (q) => q.take(100000).filter((r) => r.kind === 'event');
+
+test('server returns 400 for EVERY event -> nothing is deleted', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  for (let i = 0; i < 20; i++) pushEvent(e.queue, `e${i}`);
+  srv.override = (p) => (p === '/v1/events' ? { status: 400, body: { error: 'BAD' } } : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  assert.strictEqual(events(e.queue).length, 20);
+  assert.ok(evCalls(srv).length <= 45);
+  assert.ok(e.sender.state().waiting);
+  e.cleanup();
+}));
+
+test('bisect: one bad row among 100 costs few calls, only that row is dropped', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  for (let i = 0; i < 100; i++) pushEvent(e.queue, i === 57 ? 'POISON' : `e${i}`);
+  srv.override = (p, c) => (p === '/v1/events' && c.body.events.some((x) => x.message === 'POISON') ? { status: 400, body: {} } : undefined);
+  e.clock.t += 400000;
+  const before = evCalls(srv).length;
+  await e.sender.flushNow();
+  assert.ok(evCalls(srv).length - before <= 16);
+  assert.strictEqual(events(e.queue).length, 0);
+  e.cleanup();
+}));
+
+test('rows failing local schema validation are dropped without a network call', async () => withServer(async (srv) => {
+  const acked = [];
+  const good = '11111111-1111-4111-8111-111111111111';
+  const rows = [
+    { uuid: 'not-a-uuid', kind: 'event', body: { level: 'error', message: 'x' } },
+    { uuid: good, kind: 'event', body: { level: 'error', message: 'y' } },
+  ];
+  const queue = { push: () => 's1', take: () => rows.filter((r) => !acked.includes(r.uuid)), ack: (u) => acked.push(...u), size: () => ({ rows: 0, bytes: 0 }) };
+  const e = makeEnv(srv, { deps: { queue } });
+  await e.sender.flushNow();
+  assert.ok(acked.includes('not-a-uuid'));
+  assert.deepStrictEqual(evCalls(srv)[0].body.events.map((x) => x.uuid), [good]);
+  e.cleanup();
+}));
+
+test('429 during the bisect search stops it without raising the failure count', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  for (let i = 0; i < 4; i++) pushEvent(e.queue, `e${i}`);
+  srv.override = (p, c) => (p === '/v1/events' ? (c.body.events.length > 2 ? { status: 400, body: {} } : { status: 429, body: {} }) : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  assert.strictEqual(events(e.queue).length, 4);
+  for (let i = 0; i < 3; i++) {
+    const n = srv.calls.length;
+    e.clock.t += cfg.BACKOFF_MS[0] - 1000;
+    await e.sender.flushNow();
+    assert.strictEqual(srv.calls.length, n); // still waiting
+    e.clock.t += 2000;
+    await e.sender.flushNow();
+    assert.ok(srv.calls.length > n); // 1 min again, not 5 / 15 / 60
+  }
+  e.cleanup();
+}));
+
+test('batches are measured in bytes: Armenian text stays under 48 KB per request', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  const text = 'ա'.repeat(1900); // 2 bytes each in UTF-8
+  for (let i = 0; i < 40; i++) e.queue.push('event', { at: 'a', level: 'error', area: 'x', message: text, stack: 'բ'.repeat(2000), appVersion: '1' }, 'error');
+  await e.sender.flushNow();
+  e.clock.t += 400000; await e.sender.flushNow();
+  e.clock.t += 400000; await e.sender.flushNow();
+  const ec = evCalls(srv);
+  assert.ok(ec.length > 1);
+  for (const c of ec) assert.ok(c.size <= 49000, `size ${c.size}`);
+  assert.strictEqual(ec.reduce((n, c) => n + c.body.events.length, 0), 40);
+  e.cleanup();
+}));
+
+test('drain pace: 3200 queued events, <= 30 /v1/events calls per 10 min, never a 429', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  for (let i = 0; i < 3200; i++) pushEvent(e.queue, `e${i}`);
+  const times = [];
+  let tooMany = 0;
+  srv.override = (p) => {
+    if (p !== '/v1/events') return undefined;
+    times.push(e.clock.t);
+    if (times.filter((t) => t > e.clock.t - 600000).length > 30) { tooMany++; return { status: 429, body: {} }; }
+    return undefined;
+  };
+  for (let i = 0; i < 400 && events(e.queue).length; i++) {
+    e.clock.t += 61000;
+    await e.sender.flushNow();
+  }
+  assert.strictEqual(events(e.queue).length, 0);
+  assert.strictEqual(tooMany, 0);
+  for (const t of times) assert.ok(times.filter((x) => x > t - 600000 && x <= t).length <= 30);
+  e.cleanup();
+}));
+
+test('plain http to a non-local host is refused: sender stays off, lastError URL', async () => {
+  const fetchCalls = [];
+  const e = makeEnv({ url: 'http://api.example.com' }, { deps: { fetchImpl: async (...a) => { fetchCalls.push(a); throw new Error('no'); } } });
+  pushEvent(e.queue);
+  e.sender.start();
+  await e.sender.flushNow();
+  assert.strictEqual(fetchCalls.length, 0);
+  assert.strictEqual(e.sender.state().lastError, 'URL');
+  assert.strictEqual(e.queue.size().rows, 1);
+  e.sender.stop();
+  e.cleanup();
+});
+
+test('https and local http are accepted', async () => {
+  for (const u of ['https://api.example.com', 'http://localhost:1', 'http://127.0.0.1:1', 'http://[::1]:1']) {
+    let n = 0;
+    const e = makeEnv({ url: u }, { deps: { fetchImpl: async () => { n++; throw new Error('no'); } } });
+    await e.sender.flushNow();
+    assert.ok(n > 0, u);
+    assert.notStrictEqual(e.sender.state().lastError, 'URL');
+    e.cleanup();
+  }
+});
+
+test('a redirect is not followed and nothing is acked', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  pushEvent(e.queue);
+  srv.override = (p) => (p === '/v1/events' ? { status: 302, body: {}, headers: { location: '/other' } } : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  assert.ok(!srv.calls.some((c) => c.path === '/other'));
+  assert.strictEqual(events(e.queue).length, 1);
+  e.cleanup();
+}));
+
+test('200 HTML (captive portal) is not a confirmation, for status and events', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  pushEvent(e.queue);
+  srv.override = (p) => (p === '/v1/status' || p === '/v1/events' ? 'html' : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  assert.strictEqual(events(e.queue).length, 1);
+  assert.strictEqual(e.sender.state().lastError, 'BAD_REPLY');
+  e.cleanup();
+}));
+
+test('Retry-After on 429 is honoured (bounded to 1 h)', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  srv.override = (p) => (p === '/v1/status' ? { status: 429, body: {}, headers: { 'retry-after': '1800' } } : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  const n = srv.calls.length;
+  e.clock.t += 1700 * 1000;
+  await e.sender.flushNow();
+  assert.strictEqual(srv.calls.length, n);
+  e.clock.t += 200 * 1000;
+  await e.sender.flushNow();
+  assert.ok(srv.calls.length > n);
+  // absurd value is capped at 1 h
+  srv.override = (p) => (p === '/v1/status' ? { status: 429, body: {}, headers: { 'retry-after': '999999' } } : undefined);
+  e.clock.t += 3600 * 1000;
+  await e.sender.flushNow();
+  const m = srv.calls.length;
+  e.clock.t += 3601 * 1000;
+  await e.sender.flushNow();
+  assert.ok(srv.calls.length > m);
+  e.cleanup();
+}));
+
+test('repeated 401 in one call gives up (backoff), no register storm', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  await e.sender.flushNow();
+  srv.override = (p) => (p === '/v1/status' ? { status: 401, body: { error: 'TOKEN' } } : undefined);
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  assert.ok(srv.registers.length <= 2);
+  assert.ok(e.sender.state().waiting);
   e.cleanup();
 }));
