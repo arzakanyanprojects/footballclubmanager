@@ -27,11 +27,10 @@ buying a licence.
   data would make a club angry and lose the sale.
 - **Show the days left** in the app (e.g. top bar: «Փորձնական տարբերակ — մնաց 5 օր» / "Demo — 5
   days left"); all new strings in hy and en.
-- **Limits during the demo (to decide):**
-  - **HDM fiscal receipts:** a demo should probably not print real fiscal receipts (they go to
-    the tax system) — test mode only, or blocked;
-  - VPS backups, notifications, updates — allowed or not during the demo;
-  - max number of PCs / students.
+- **HDM fiscal receipts — decided (owner, 2026-12-01):** the demo never prints real fiscal
+  receipts (they go to the tax system). HDM works in test mode only, or is blocked.
+- **Other limits during the demo — to discuss later with the owner:** VPS backups,
+  notifications, updates (allowed or not during the demo); max number of PCs / students.
 - **Optional:** a "load sample data" button (made-up groups, students, payments) so the demo looks
   alive before the club enters its own data.
 - **We see demos on the server:** who installed, when it expires, whether they used it (from the
