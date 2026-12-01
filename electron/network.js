@@ -34,15 +34,16 @@ function broadcastAddresses() {
 // Client PCs name themselves in headers (x-fc-pc, x-fc-pc-name, x-fc-version). Header values must be Latin-1, so the
 // computer name travels percent-encoded.
 function clientFrom(headers, at = Date.now()) {
-  const pcId = headers['x-fc-pc'];
-  if (typeof pcId !== 'string' || !pcId || pcId.length > 128) return null;
+  const CTRL = /[\u0000-\u001f\u007f]/g;
+  const pcId = typeof headers['x-fc-pc'] === 'string' ? headers['x-fc-pc'].replace(CTRL, '') : '';
+  if (!pcId || pcId.length > 128) return null;
   const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
   let pcName = text(headers['x-fc-pc-name'], 600);
   if (pcName) {
     try {
       pcName = decodeURIComponent(pcName);
     } catch {}
-    pcName = pcName.slice(0, 200);
+    pcName = pcName.replace(CTRL, '').slice(0, 200) || null;
   }
   return { pcId, pcName, appVersion: text(headers['x-fc-version'], 50), at };
 }

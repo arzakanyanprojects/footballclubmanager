@@ -83,9 +83,14 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
   }
   const errText = (err) => String(err?.code || err?.message || err).slice(0, 500);
   const status = () => ({ ...loadState() });
-  // Called by the cloud copy code (main.js): ok → time of success, otherwise the error text.
+  // Called by the cloud copy code (main.js) for every target (OneDrive folder, Google Drive): lastCloudAt is the newest
+  // success of ANY target; lastCloudError is the latest failure, cleared by any later success of any target.
   const recordCloud = (ok, err) =>
     record(ok ? { lastCloudAt: now().getTime(), lastCloudError: null } : { lastCloudError: errText(err) });
+  // Every cloud target is switched off: nothing to report as an error any more.
+  const clearCloudError = () => {
+    if (loadState().lastCloudError) record({ lastCloudError: null });
+  };
 
   function snapshot(file) {
     try {
@@ -226,7 +231,7 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
     }
   }
 
-  return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop, status, recordCloud };
+  return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop, status, recordCloud, clearCloudError };
 }
 
 // Cloud daily copies: fcmanager-YYYY-MM-DD-cloud.db. Returns the names to delete — only names of exactly that

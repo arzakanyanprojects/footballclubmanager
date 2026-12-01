@@ -9,6 +9,7 @@ const { scrub } = require('./scrub');
 
 const CLIENT_WINDOW_MS = 10 * 60 * 1000; // a client counts as connected when seen in the last 10 minutes
 const MAX_CLIENTS = 100; // server limit
+const MAX_TRACKED = 500; // memory cap of the tracker
 
 const cut = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
 const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
@@ -23,6 +24,15 @@ function createClientTracker({ now = Date.now, windowMs = CLIENT_WINDOW_MS } = {
       const prev = byId.get(pcId);
       const t = Number.isFinite(at) ? at : now();
       if (prev && prev.at > t) return;
+      if (!prev && byId.size >= MAX_TRACKED) {
+        const limit = now() - windowMs;
+        for (const [id, c] of byId) if (c.at < limit) byId.delete(id);
+        while (byId.size >= MAX_TRACKED) {
+          let oldest = null;
+          for (const c of byId.values()) if (!oldest || c.at < oldest.at) oldest = c;
+          byId.delete(oldest.pcId);
+        }
+      }
       byId.set(pcId, { pcId, pcName: pcName ?? null, appVersion: appVersion ?? null, at: t });
     },
     list() {
@@ -57,11 +67,12 @@ function collectStatus({
     windows: cut(windows ?? defaultWindows(), 100),
   };
 
-  const startedAt = Number(runMarkerInfo?.startedAt);
-  s.startedAt = iso(startedAt);
-  s.uptimeSec = Number.isFinite(startedAt) ? nonNeg(Math.round((t - startedAt) / 1000)) : null;
+  const started = runMarkerInfo?.startedAt;
+  const startedAt = started != null && Number.isFinite(Number(started)) ? Number(started) : null;
+  s.startedAt = startedAt === null ? null : iso(startedAt);
+  s.uptimeSec = startedAt === null ? null : nonNeg(Math.round((t - startedAt) / 1000));
   // The time of this start when the previous run ended without a clean quit (power cut or crash).
-  s.lastStartAfterPowerCut = runMarkerInfo?.lastStop?.unclean ? iso(startedAt) : null;
+  s.lastStartAfterPowerCut = runMarkerInfo?.lastStop?.unclean && startedAt !== null ? iso(startedAt) : null;
   s.queueSize = Math.max(0, Math.floor(Number(queueSize) || 0));
 
   if (s.role === 'host') {

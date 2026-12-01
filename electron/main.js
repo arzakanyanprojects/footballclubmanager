@@ -329,6 +329,15 @@ function cloudCopy(file) {
   saveConfig();
 }
 
+// Google Drive upload result → monitoring status (never affects the upload).
+function recordGdrive(done) {
+  try {
+    const err = config.gdrive?.lastError;
+    if (done) backups?.recordCloud(true);
+    else if (err) backups?.recordCloud(false, err);
+  } catch {}
+}
+
 // Every 30 minutes (and once after start, and when a copy is turned on): the newest daily file goes to OneDrive and
 // Google Drive, replacing the previous copy — only when something changed, or the copy is missing / the last try failed.
 // only: 'cloud' | 'gdrive' limits it to one target (used when that one is turned on).
@@ -337,7 +346,10 @@ function cloudSync({ only = null } = {}) {
   try {
     const od = config.cloud?.enabled && only !== 'gdrive';
     const gd = config.gdrive?.enabled && only !== 'cloud';
-    if (!od && !gd) return;
+    if (!od && !gd) {
+      if (!config.cloud?.enabled && !config.gdrive?.enabled) backups.clearCloudError(); // no cloud copy wanted: no cloud error to show
+      return;
+    }
     const changed = backups.takeCloudChange();
     const needOd = od && (changed || !!only || !!config.cloud.lastError || !cloudFile() || !fs.existsSync(cloudFile()));
     const needGd = gd && (changed || !!only || !!config.gdrive.lastError || !config.gdrive.lastAt);
@@ -345,11 +357,12 @@ function cloudSync({ only = null } = {}) {
     const file = backups.latest();
     if (needOd) cloudCopy(file);
     if (needGd) {
-      gdrive.upload(file, { name: CLOUD_NAME });
+      gdrive.upload(file, { name: CLOUD_NAME }).then(recordGdrive);
       // Once a day: also a dated copy (same name → updated, not duplicated, after a restart); then trim to 14 days.
       const today = cloudDailyName();
       if (config.gdrive.lastDailyCloud !== today) {
         gdrive.upload(file, { name: today }).then((done) => {
+          recordGdrive(done);
           if (!done) return;
           config.gdrive = { ...config.gdrive, lastDailyCloud: today };
           saveConfig();
@@ -1007,7 +1020,7 @@ function registerIpc() {
   handle('gdrive:uploadNow', () =>
     gdriveCall(async () => {
       const file = createBackup('manual');
-      await gdrive.upload(file, { force: true });
+      recordGdrive(await gdrive.upload(file, { force: true }));
       if (config.gdrive?.lastError) throw Object.assign(new Error(config.gdrive.lastError), { code: /^GDRIVE_/.test(config.gdrive.lastError) ? config.gdrive.lastError : 'GDRIVE_API' });
       return gdrive.status();
     })

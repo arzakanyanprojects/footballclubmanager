@@ -243,3 +243,24 @@ test('backup status: a broken file is ignored, a missing getDb is not an error, 
   assert.throws(() => none.snapshot(path.join(bdir, 'x.db')));
   assert.equal(none.status().lastError, null); // "not the host" is not a backup failure
 });
+
+test('recordCloud: lastCloudAt is the newest success of any target, errors clear on a later success or when all targets are off', () => {
+  let clock = new Date(2026, 11, 2, 10, 0, 0);
+  const { b, bdir } = setup(() => clock);
+  b.recordCloud(true); // OneDrive ok
+  const first = b.status().lastCloudAt;
+  clock = new Date(2026, 11, 2, 10, 5, 0);
+  b.recordCloud(false, 'GDRIVE_FULL'); // Drive fails: error shown, last success kept
+  assert.equal(b.status().lastCloudError, 'GDRIVE_FULL');
+  assert.equal(b.status().lastCloudAt, first);
+  clock = new Date(2026, 11, 2, 10, 10, 0);
+  b.recordCloud(true); // any target succeeding clears it and moves the time
+  assert.equal(b.status().lastCloudError, null);
+  assert.equal(b.status().lastCloudAt, clock.getTime());
+  b.recordCloud(false, new Error('x'));
+  assert.ok(b.status().lastCloudError);
+  b.clearCloudError(); // every cloud target switched off
+  assert.equal(b.status().lastCloudError, null);
+  assert.equal(b.status().lastCloudAt, clock.getTime());
+  assert.equal(createBackups({ getDb: () => null, dir: bdir }).status().lastCloudError, null); // persisted
+});

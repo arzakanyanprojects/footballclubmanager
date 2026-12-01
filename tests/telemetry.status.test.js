@@ -111,3 +111,29 @@ test('local error wins over cloud error in lastBackupError', () => {
   assert.equal(mk({ lastLocalAt: null, lastError: 'DB_DAMAGED', lastCloudAt: null, lastCloudError: 'NO_ONEDRIVE' }).lastBackupError, 'DB_DAMAGED');
   assert.equal(mk({ lastLocalAt: 1, lastError: null, lastCloudAt: null, lastCloudError: 'NO_ONEDRIVE' }).lastBackupError, 'NO_ONEDRIVE');
 });
+
+// ---------------------------------------------------------------- AR7 fixes
+test('createClientTracker: memory is capped at 500 entries, expired dropped first, then the oldest', () => {
+  let t = NOW;
+  const tracker = createClientTracker({ now: () => t });
+  for (let i = 0; i < 1000; i++) tracker.seen({ pcId: `pc-${i}`, at: NOW + i }); // all within the 10 min window
+  t = NOW + 1000;
+  const list = tracker.list();
+  assert.equal(list.length, 500);
+  assert.ok(list.some((c) => c.pcId === 'pc-999'));
+  assert.ok(!list.some((c) => c.pcId === 'pc-0'));
+  // expired entries go first when the cap is reached
+  const t2 = createClientTracker({ now: () => t });
+  for (let i = 0; i < 500; i++) t2.seen({ pcId: `old-${i}`, at: t - 20 * 60000 });
+  t2.seen({ pcId: 'fresh', at: t });
+  assert.deepEqual(t2.list().map((c) => c.pcId), ['fresh']);
+});
+
+test('a missing startedAt stays null (not 1970)', () => {
+  for (const rm of [null, {}, { startedAt: null, lastStop: { unclean: true, at: 1 } }]) {
+    const s = collectStatus({ ...base, role: 'host', dbFile: tmpDb(1, 0), runMarkerInfo: rm });
+    assert.equal(s.startedAt, null);
+    assert.equal(s.uptimeSec, null);
+    assert.equal(s.lastStartAfterPowerCut, null);
+  }
+});

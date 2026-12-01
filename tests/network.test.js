@@ -305,3 +305,15 @@ test('a non-latin computer name still travels in the header', async () => {
     host.close();
   }
 });
+
+test('control characters are stripped from the client name and id', async () => {
+  const seen = [];
+  const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });
+  try {
+    await rawGet(port, '/version', { 'x-fc-key': 'k', 'x-fc-pc': 'pc-1', 'x-fc-pc-name': 'PC%00-%0A%1B%7FA', 'x-fc-version': '1' });
+    assert.strictEqual(seen[0].pcName, 'PC-A');
+    assert.strictEqual(seen[0].pcId, 'pc-1');
+  } finally {
+    host.close();
+  }
+});
