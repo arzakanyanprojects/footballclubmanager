@@ -122,7 +122,11 @@ function pickHost(found, { hostId = '', hostname = '' } = {}) {
   const list = Array.isArray(found) ? found.filter((h) => h && h.address && h.port) : [];
   if (hostId) {
     const byId = list.filter((h) => h.hostId === hostId);
-    if (byId.length) return byId[0];
+    if (byId.length === 1) return byId[0];
+    if (byId.length > 1) {
+      console.warn(`[network] ${byId.length} computers answer with the same host id; not switching`);
+      return null;
+    }
   }
   if (!hostname) return null;
   const byName = list.filter((h) => sameName(h.host, hostname) && (!hostId || !h.hostId));

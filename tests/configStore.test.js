@@ -80,6 +80,23 @@ test('config: a PC without the database is not turned into the main computer', (
   assert.strictEqual(config.mode, null);
 });
 
+test('config: a retired host key is not used to recover as host, but can be restored', () => {
+  const dir = tmp();
+  const store = createConfigStore({ dir, defaults, hasDatabase: () => true });
+  store.saveKey('OLD123', 'id-1');
+  store.saveKey('OLD124'); // leaves host-key.json.bak behind
+  assert.strictEqual(store.retireKey(), true);
+  assert.strictEqual(store.readKey(), null);
+  assert.strictEqual(store.readRetiredKey(), 'OLD124');
+  // config.json and its backup gone, database present: without an active code file this is not the main computer
+  const { config } = store.load();
+  assert.strictEqual(config.mode, null);
+  assert.strictEqual(store.restoreRetiredKey(), true);
+  assert.strictEqual(store.readKey(), 'OLD124');
+  assert.strictEqual(store.readHostId(), 'id-1');
+  assert.strictEqual(store.readRetiredKey(), null);
+});
+
 test('config: a first run (no file at all) is a normal first run', () => {
   const store = createConfigStore({ dir: tmp(), defaults, hasDatabase: () => true });
   assert.deepStrictEqual(store.load(), { config: defaults, recovered: [] });

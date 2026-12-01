@@ -1,6 +1,7 @@
 // This PC's settings (config.json), stored power-safely.
 // The network access code is also kept in its own file (host-key.json), which is written only when the code
 // changes — so even if config.json is lost, the main computer keeps the code the other PCs already know.
+const fs = require('fs');
 const path = require('path');
 const { readJsonSafe, writeJsonSafe } = require('./safeFile');
 
@@ -11,6 +12,33 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
   const readKey = () => {
     const k = readJsonSafe(keyFile).data?.accessKey;
     return typeof k === 'string' && k ? k : null;
+  };
+
+  // When this PC stops being the main computer its code file is kept under another name: load() no longer
+  // takes it for the main computer, but switching back can still reuse the code the other PCs know.
+  const retiredFile = path.join(dir, 'host-key.retired.json');
+  const readRetiredKey = () => {
+    const k = readJsonSafe(retiredFile).data?.accessKey;
+    return typeof k === 'string' && k ? k : null;
+  };
+  // Moves «from» (+ its .bak) to «to»; a leftover .tmp is dropped. Reading falls back to .bak / .tmp, so those must move too.
+  const moveKeyFiles = (from, to) => {
+    for (const ext of ['', '.bak']) {
+      fs.rmSync(to + ext, { force: true });
+      if (fs.existsSync(from + ext)) fs.renameSync(from + ext, to + ext);
+    }
+    fs.rmSync(from + '.tmp', { force: true });
+  };
+  const retireKey = () => {
+    if (!readKey()) return false;
+    moveKeyFiles(keyFile, retiredFile);
+    return true;
+  };
+  // Back to the main computer: host-key.json comes back from the retired file (an active one is never overwritten).
+  const restoreRetiredKey = () => {
+    if (readKey() || !readRetiredKey()) return false;
+    moveKeyFiles(retiredFile, keyFile);
+    return true;
   };
 
   const readHostId = () => {
@@ -26,7 +54,8 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
     if (r.from && r.from !== 'main') recovered.push(`config-${r.from}`);
     // config.json broken or gone (and its backup too), but this PC holds the club's database and the main
     // computer's code file: it is the main computer.
-    if (!r.data && (r.broken || readKey()) && hasDatabase()) {
+    // Only with an active code file: a former main computer (retired code file) is not turned back into one.
+    if (!r.data && readKey() && hasDatabase()) {
       config.mode = 'host';
       recovered.push('mode');
     }
@@ -53,6 +82,9 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
     save: (config) => writeJsonSafe(file, config),
     readKey,
     readHostId,
+    retireKey,
+    readRetiredKey,
+    restoreRetiredKey,
     saveKey: (accessKey, hostId) => writeJsonSafe(keyFile, { accessKey, hostId: hostId || readHostId() || undefined, savedAt: new Date().toISOString() }),
   };
 }
