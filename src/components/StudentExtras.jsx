@@ -246,7 +246,7 @@ export function historyText(t, e, fmtMoney) {
   const m = e.meta || {};
   const charge = () => {
     const what = m.kind === 'monthly' ? `${t('charge.monthly')} · ${monthName(t, m.period)}` : m.description || t(`charge.${m.kind || 'other'}`);
-    return [what, m.amount != null ? fmtMoney(m.amount) : null, m.method ? t(`method.${m.method}`) : null, m.hdm ? `ՀԴՄ № ${m.hdm}` : null].filter(Boolean).join(' · ');
+    return [what, m.amount != null ? fmtMoney(m.amount) : null, m.method ? t(`method.${m.method}`) : null, m.hdm ? `ՀԴՄ № ${khNo(m.hdm)}` : null].filter(Boolean).join(' · ');
   };
   const field = (k) => {
     const key = { first_name: 'students.firstName', last_name: 'students.lastName', patronymic: 'students.patronymic', birth_date: 'students.birthDate', document_no: 'students.documentNo', contract_no: 'students.contractNo', category: 'students.category', service: 'students.service', medical_doc: 'students.medicalDoc', group: 'students.group', monthly_fee: 'students.monthlyFee', join_date: 'students.joinDate', status: 'students.status', inactive_reason: 'students.inactiveReason', leave_date: 'students.leaveDate', notes: 'students.notes', parent_first_name: 'parent.firstName', parent_last_name: 'parent.lastName', parent_phone: 'parent.phone', parent_messenger: 'parent.messenger', parent_email: 'parent.email', parent_ssn: 'parent.ssn', parent_doc_no: 'parent.docNo', parent_doc_issuer: 'parent.docIssuer', parent_doc_date: 'parent.docDate', parent_address: 'parent.address', phone: 'students.phone', email: 'students.email', address: 'students.address', photo: 'students.photo' }[k];
