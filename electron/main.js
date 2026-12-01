@@ -19,6 +19,7 @@ const escpos = require('./escpos');
 // This app window, for edit locks (one person on two computers is two editors).
 const INSTANCE_ID = crypto.randomBytes(8).toString('hex');
 const { createGDrive } = require('./gdrive');
+const { createConfigStore } = require('./configStore');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
 if (process.env.FC_USER_DATA) app.setPath('userData', process.env.FC_USER_DATA);
@@ -42,13 +43,14 @@ const notifyCfg = () => notify.merge(notify.DEFAULTS, config.notify);
 
 // ------------------------------------------------------------------ per-PC config
 const userDir = () => app.getPath('userData');
-const configFile = () => path.join(userDir(), 'config.json');
 const dataDir = () => path.join(userDir(), 'data');
 const dbFile = () => path.join(dataDir(), 'fcmanager.db');
 const backupDir = () => path.join(userDir(), 'backups');
 
-function loadConfig() {
-  const defaults = {
+const configStore = () => createConfigStore({ dir: userDir(), defaults: configDefaults(), hasDatabase: () => fs.existsSync(dbFile()) });
+
+function configDefaults() {
+  return {
     mode: null, // 'host' | 'client'
     port: DEFAULT_PORT,
     accessKey: '',
@@ -63,16 +65,33 @@ function loadConfig() {
     trayHintShown: false,
     cloud: { enabled: false, folder: '', lastAt: null, lastFile: null, lastError: null },
   };
-  try {
-    return { ...defaults, ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) };
-  } catch {
-    return defaults;
-  }
 }
+
+// A broken config.json (power cut mid-save) used to fall back to defaults silently: the main computer forgot its
+// mode and network code, and the other PCs were refused. Now the last good copy / the saved code are put back.
+function loadConfig() {
+  const { config: cfg, recovered } = configStore().load();
+  if (recovered.length) {
+    console.warn('[config] recovered after a broken config.json:', recovered.join(', '));
+    configRecovered = recovered;
+  }
+  return cfg;
+}
+let configRecovered = null;
 
 function saveConfig() {
   fs.mkdirSync(userDir(), { recursive: true });
-  fs.writeFileSync(configFile(), JSON.stringify(config, null, 2));
+  configStore().save(config);
+}
+
+// The main computer's network code, also kept in its own file (written only when the code changes).
+function keepAccessKey() {
+  if (config.mode !== 'host') return;
+  if (!config.accessKey) {
+    config.accessKey = configStore().readKey() || newAccessKey();
+    saveConfig();
+  }
+  if (configStore().readKey() !== config.accessKey) configStore().saveKey(config.accessKey);
 }
 
 const newAccessKey = () => {
@@ -114,6 +133,7 @@ function stopBackend() {
 async function startBackend() {
   stopBackend();
   if (config.mode === 'host') {
+    keepAccessKey();
     fs.mkdirSync(dataDir(), { recursive: true });
     db = openDatabase(dbFile());
     service = createService(db, {
@@ -342,6 +362,7 @@ function appState() {
     config,
     version: app.getVersion(),
     online: remote ? remote.isOnline() : true,
+    configRecovered,
     host:
       config.mode === 'host'
         ? {
@@ -630,7 +651,8 @@ function registerIpc() {
     if (opts.mode === 'host') {
       config.mode = 'host';
       config.port = Number(opts.port) || DEFAULT_PORT;
-      if (!config.accessKey || config.hostAddress) config.accessKey = newAccessKey();
+      // Back to being the main computer: keep the code the other PCs already know, if this PC still has it.
+      if (!config.accessKey || config.hostAddress) config.accessKey = configStore().readKey() || newAccessKey();
       config.hostAddress = '';
     } else if (opts.mode === 'client') {
       const test = await network.testHost({ host: opts.hostAddress, port: opts.hostPort, key: opts.accessKey });
@@ -672,6 +694,7 @@ function registerIpc() {
   handle('host:newKey', () => {
     config.accessKey = newAccessKey();
     saveConfig();
+    keepAccessKey();
     return appState();
   });
 
