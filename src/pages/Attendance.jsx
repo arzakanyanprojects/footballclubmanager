@@ -602,7 +602,7 @@ function PrintAllModal({ groups, onClose }) {
           <Button size="sm" onClick={() => setPicked(new Set())}>
             {t('sheet.selectNone')}
           </Button>
-          <label className="check" style={{ marginLeft: 'auto' }}>
+          <label className="check">
             <input type="checkbox" checked={withParent} onChange={(e) => setWithParent(e.target.checked)} />
             <span>{t('sheet.withParent')}</span>
           </label>
