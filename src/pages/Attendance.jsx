@@ -709,19 +709,21 @@ function ExportModal({ group, month, students, onClose }) {
   );
 }
 
-// Printable form, one A4 page per group (pages: [{ title, lines, cols, rows }]; landscape when a group has many
-// columns). Each page fits its whole group: the rows (and their text) get as tall as the page allows — 27 pt at
+// Printable form, one portrait A4 page per group (pages: [{ title, lines, cols, rows, parent? }]). Each page fits its whole group: the rows (and their text) get as tall as the page allows — 27 pt at
 // most, smaller for a big group — and the page shrinks itself further if needed. The print date is at the
 // bottom right of every page.
 function formHtml({ pages, t, currency, logo }) {
   const esc = (v) => String(v ?? '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
-  // The parent column needs the width of a landscape page.
-  const landscape = pages.some((p) => p.cols.length > 5 || p.parent);
-  const [pw, ph] = landscape ? [297, 210] : [210, 297];
+  // The date columns are narrow (one letter, Ն or Բ, per cell) under a tall header where the coach writes the
+  // date vertically. Always portrait: taller rows are worth more than width, and a page that is still too wide
+  // (many columns, long names and the parent column) shrinks a little in fitPage.
+  const DATE_W = 22; // pt
+  const HEAD_ROW = 62; // pt, room for a handwritten date such as 12.12 written upwards
+  const [pw, ph] = [210, 297];
   const pageH = (ph - 24) * (72 / 25.4) - 18; // pt, inside the top and bottom margins, less the print date line
   const printed = esc(t('sheet.printedOn', { date: fmtDate(todayIso()) }));
   const pageCss = (p, i) => {
-    const headH = (logo ? 66 : 30) + p.lines.length * 15 + 14 + 26; // title (and logo) + lines + space + header row
+    const headH = (logo ? 66 : 30) + p.lines.length * 15 + 14 + HEAD_ROW + 2; // title (and logo) + lines + space + header row
     // Each row also has its border line (≈1 pt).
     const rowH = Math.max(5, Math.min(27, Math.floor(((pageH - headH - 12) / Math.max(p.rows.length, 1) - 1.2) * 10) / 10));
     const font = rowH >= 22 ? 11 : rowH >= 17 ? 10 : rowH >= 14 ? 8.5 : rowH >= 11 ? 7.5 : rowH >= 8 ? 6.5 : 5.5;
@@ -757,7 +759,7 @@ function formHtml({ pages, t, currency, logo }) {
       </table>
     </div><div class="printed">${printed}</div></section>`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(pages.length === 1 ? pages[0].title : t('nav.attendance'))}</title><style>
-    @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 12mm 12mm; }
+    @page { size: A4 portrait; margin: 12mm 12mm; }
     body { font-family: 'GHEA Grapalat', Sylfaen, Arial, sans-serif; color: #111; font-size: 11pt; margin: 0; }
     .page { position: relative; width: ${pw - 24}mm; height: ${ph - 24 - 1}mm; overflow: hidden; break-after: page; }
     .page:last-child { break-after: auto; }
@@ -767,15 +769,18 @@ function formHtml({ pages, t, currency, logo }) {
     .line { margin: 2pt 0; }
     table { width: 100%; border-collapse: collapse; margin-top: 12pt; }
     th, td { border: 1px solid #666; padding: 0 6pt; line-height: 1; }
-    th { height: 24pt; background: #0e8a43; color: #fff; font-size: 10.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    th { height: ${HEAD_ROW}pt; background: #0e8a43; color: #fff; font-size: 10.5pt; vertical-align: bottom; padding-bottom: 5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     td.no, th.no { width: 22pt; text-align: center; padding: 0 2pt; color: #444; }
     th.no { color: #fff; }
     th.name { text-align: left; }
     td.name { white-space: nowrap; }
-    td.date, th.date { width: ${landscape ? 70 : 95}pt; }
-    td.debt, th.debt { width: 80pt; text-align: right; white-space: nowrap; }
+    /* The empty header cell stays light so a date written in pen shows. */
+    th.date { background: #fff; border-color: #666; }
+    td.date, th.date { width: ${DATE_W}pt; min-width: ${DATE_W}pt; max-width: ${DATE_W}pt; padding: 0; text-align: center; }
+    /* Debt and parent are as wide as their text; the name column takes the rest. */
+    td.debt, th.debt { width: 1%; text-align: right; white-space: nowrap; }
     td.debt { color: #c42b2b; font-weight: bold; }
-    th.parent { text-align: left; }
+    th.parent { width: 1%; text-align: left; white-space: nowrap; }
     td.parent { white-space: nowrap; }
     tr { page-break-inside: avoid; }
     .printed { position: absolute; right: 0; bottom: 0; font-size: 9pt; color: #555; }
