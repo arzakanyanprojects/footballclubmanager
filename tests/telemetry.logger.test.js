@@ -45,8 +45,9 @@ test('short numbers (ids, counts) are kept', () => {
 test('Armenian name «Արամ Պետրոսյան» removed', () => {
   const out = scrub('Student «Արամ Պետրոսյան» not found');
   assert.ok(!/[\u0531-\u0587]/.test(out));
-  assert.ok(out.includes('<hy>'));
+  assert.ok(out.includes('<v>'));
   assert.ok(out.includes('not found'));
+  assert.ok(scrub('Student Արամ Պետրոսյան not found').includes('<hy> <hy>'));
 });
 
 test('SQLite UNIQUE error keeps table name, drops the value', () => {
@@ -284,5 +285,153 @@ test('personal data in the message argument and in the area is scrubbed too', ()
     logger.error('db', 'Failed for ara@example.com / Արամ / 091123456');
     const wire = JSON.stringify(pushed[0].body);
     assert.ok(!wire.includes('ara@example.com') && !wire.includes('Արամ') && !wire.includes('091123456'));
+  } finally { m.restore(); }
+});
+
+// ---- fix round 1 (AR5, AR6) ----
+
+test('ISO dates, times, compact dates and versions survive unchanged', () => {
+  for (const s of [
+    '2026-12-02', '2026-12-02T14:05:33Z', '2026-12-02T14:05:33.123Z', '2026-12-02 14:05 failed',
+    '2026-12-02 14:05:33', '20261202', '20261202T140533Z', '2026.12.02', '1.9.0', '10.0.26100', 'v1.2.3 on 10.0.26100.1234',
+    'at 14:05:33 error',
+  ]) {
+    assert.strictEqual(scrub(s), s, s);
+  }
+});
+
+test('dotted phones are scrubbed but dates next to them survive', () => {
+  assert.strictEqual(scrub('call 091.234.567 now'), 'call <phone> now');
+  assert.strictEqual(scrub('+374.91.123456'), '<phone>');
+  assert.strictEqual(scrub('2026-12-02: phone 094-22-33-44'), '2026-12-02: phone <phone>');
+});
+
+test('double quotes, guillemets, backticks and JSON values are scrubbed', () => {
+  for (const s of [
+    'bad "Aram Petrosyan" here', 'bad «Aram Petrosyan» here', 'bad ‹Aram Petrosyan› here',
+    'bad `Aram Petrosyan` here', '{"name":"Aram Petrosyan","age":9}', "bad 'Aram Petrosyan' here",
+  ]) {
+    assert.ok(!/Aram|Petrosyan/.test(scrub(s)), s);
+  }
+});
+
+test('amount "դր." and Armenian initials are scrubbed', () => {
+  const a = scrub('paid 15,000 դր. today');
+  assert.ok(a.includes('<amount>') && !/15|դր/.test(a), a);
+  const n = scrub('Ա. Պետրոսյան, Գ.Ս.');
+  assert.ok(!/[\u0531-\u0587]/.test(n), n);
+});
+
+test('err: name, code and frames kept; unquoted Latin name in message is withheld', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    const e = new Error('Failed for Aram Petrosyan');
+    e.code = 'EPERM';
+    logger.error('db', 'Save failed', e);
+    const st = pushed[0].body.stack;
+    assert.ok(!/Aram|Petrosyan/.test(st), st);
+    assert.ok(st.startsWith('Error [EPERM]: <message withheld: 25 chars>'), st);
+    assert.ok(/\n\s+at /.test(st), 'frames kept');
+    logger.error('db', 'Save failed 2', new Error("UNIQUE failed 'x'"));
+    assert.ok(pushed[1].body.stack.includes('<message withheld:'));
+    logger.error('db', 'Save failed 3', new Error('ENOENT: no such file or directory'));
+    assert.ok(pushed[2].body.stack.includes('ENOENT: no such file or directory'));
+    logger.error('db', 'Save failed 4', 'Մարիամ Գրիգորյան');
+    assert.ok(pushed[3].body.stack.includes('<message withheld:'));
+  } finally { m.restore(); }
+});
+
+test('"[repeats: N]" is appended after the cut', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock } = setup();
+    const big = new Error('ENOENT');
+    big.stack = `Error: ENOENT\n${'    at f (x.js:1:1)\n'.repeat(2000)}`;
+    logger.error('db', 'Open failed', big);
+    logger.error('db', 'Open failed');
+    clock.t += 60000;
+    logger.error('db', 'Open failed', big);
+    const st = pushed[1].body.stack;
+    assert.ok(st.endsWith('[repeats: 1]'));
+    assert.ok(st.length <= 4000);
+  } finally { m.restore(); }
+});
+
+test('flush() reports repeat counts that no later event carried', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    logger.error('db', 'Open failed');
+    logger.error('db', 'Open failed');
+    logger.error('db', 'Open failed');
+    logger.flush();
+    assert.strictEqual(pushed.length, 2);
+    assert.strictEqual(pushed[1].body.message, 'repeats suppressed');
+    assert.ok(pushed[1].body.stack.includes('db: Open failed x2'));
+    logger.flush();
+    assert.strictEqual(pushed.length, 2);
+  } finally { m.restore(); }
+});
+
+test('a late timer of an old window does not reset the new window', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock, timers } = setup();
+    for (let i = 0; i < 31; i++) logger.error(`a${i}`, 'Failed'); // 1 dropped, timer #0 for window 1
+    clock.t += 60000;
+    for (let i = 0; i < 30; i++) logger.error(`b${i}`, 'Failed'); // window 2 full (summary of window 1 sent)
+    const before = pushed.length;
+    timers[0].fn(); // stale
+    logger.error('c', 'Failed'); // must still be over the cap in window 2
+    assert.strictEqual(pushed.length, before);
+  } finally { m.restore(); }
+});
+
+test('the warn cap is separate from the error cap', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    for (let i = 0; i < 40; i++) logger.warn(`w${i}`, 'Slow');
+    assert.strictEqual(pushed.filter((p) => p.level === 'warn').length, 30);
+    logger.error('e', 'Failed');
+    assert.strictEqual(pushed.filter((p) => p.level === 'error').length, 1);
+  } finally { m.restore(); }
+});
+
+test('dedupe table is bounded (MAX_KEYS) and still dedupes after eviction', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed, clock } = setup();
+    for (let round = 0; round < 40; round++) {
+      for (let i = 0; i < 20; i++) logger.warn(`k${round}_${i}`, 'Slow');
+      clock.t += 61000; // new window and expired keys every round
+    }
+    assert.strictEqual(pushed.length, 800);
+    logger.warn('same', 'Slow');
+    logger.warn('same', 'Slow');
+    assert.strictEqual(pushed.length, 801);
+  } finally { m.restore(); }
+});
+
+test('realistic messages, round 2: dates kept, new leak shapes removed', () => {
+  const m = muteConsole();
+  try {
+    const { logger, pushed } = setup();
+    const cases = [
+      { raw: ['Aram Petrosyan'], err: new Error('Failed for Aram Petrosyan') },
+      { raw: ['Aram Petrosyan'], err: '{"name":"Aram Petrosyan"}' },
+      { raw: ['Aram Petrosyan'], err: new Error('bad «Aram Petrosyan»') },
+      { raw: ['Aram Petrosyan'], err: new Error('bad "Aram Petrosyan"') },
+      { raw: ['091.234.567', '234.567'], err: new Error('number 091.234.567') },
+      { raw: ['Պետրոսյան', 'Ա.'], err: new Error('Ա. Պետրոսյան') },
+      { raw: ['15,000'], err: new Error('paid 15,000 դր.') },
+      { raw: ['Արամ'], err: new Error('ENOENT C:\\Users\\Արամ\\AppData\\x.db') },
+    ];
+    cases.forEach((c, i) => logger.error(`r${i}`, 'Failed', c.err));
+    const wire = JSON.stringify(pushed);
+    for (const c of cases) for (const r of c.raw) assert.ok(!wire.includes(r), `leaked: ${r}`);
+    logger.error('dates', 'Clock check', new Error('last ok 2026-12-02T14:05:33Z, then 2026-12-02 14:05 failed'));
+    assert.ok(pushed[pushed.length - 1].body.stack.includes('2026-12-02T14:05:33Z, then 2026-12-02 14:05 failed'));
   } finally { m.restore(); }
 });
