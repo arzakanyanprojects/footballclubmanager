@@ -53,8 +53,26 @@ main PC, connected secondary PCs, licences, database sizes, metrics and stats.
   before a licence expires so we contact the club in time.
 - **How the new licence reaches the club:** automatically with the next heartbeat when the main
   PC is online; if the club has no internet, we give them a licence code/file to enter by hand.
-  Revoking only takes effect when the app next goes online — after N days offline the app asks to
-  connect (decide N with the owner; power cuts often take the internet down too).
+  Revoking only takes effect when the app next goes online.
+- **Offline rule — owner's idea (2026-12-01): 7 days offline, counted by the PC clock, no going
+  back in time.**
+  - Every successful contact with our server saves the **server's time** ("last online").
+    While offline the app counts days on the PC clock from that moment; any successful contact
+    (even one minute online) restarts the 7 days.
+  - **Rollback protection:** the app keeps the **latest time it has ever seen** (from the PC
+    clock, server time and the newest record in the database, e.g. a payment or attendance date),
+    stored signed in more than one place (DB + config). If the PC clock is earlier than that,
+    time went backwards → the 7 days don't restart; the app asks to go online.
+  - Day 4–7: a banner «Միացեք համացանցին» / "Connect to the internet — N days left".
+    After day 7: **read-only** (view and export work, no new entries) — never locked out, never
+    data deleted. Going online once unlocks immediately.
+  - **Power-cut trap to handle:** an old PC with a dead clock battery resets its clock (to 2000s
+    or a wrong date) after a power cut. That looks like "going back in time" but is not
+    cheating. So a backwards clock must not punish permanently: show "the PC's date is wrong",
+    allow fixing the date, and accept once time is again later than the latest time seen, or
+    once the app reaches our server. Same for a clock that jumps far forward (wrong year): don't
+    expire the licence because of it — ask to go online to confirm.
+  - Same rules apply to the 7-day demo.
 - **Security — the signing key is the most important secret:** whoever has it can make licences.
   Keep it off the public web server if possible (a separate signing service or hardware key),
   back it up offline, 2FA for platform logins, every licence action logged. Losing it would
