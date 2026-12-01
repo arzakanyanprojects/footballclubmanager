@@ -52,6 +52,26 @@ test('config: with config.json and its backup both lost, the saved code and host
   assert.deepStrictEqual(recovered, ['mode', 'accessKey']);
 });
 
+test('config: a stale backup does not bring back the code from before «new code»', () => {
+  const dir = tmp();
+  const store = createConfigStore({ dir, defaults, hasDatabase: () => true });
+  store.save({ ...defaults, mode: 'host', accessKey: 'OLD234' });
+  store.saveKey('OLD234');
+  store.save({ ...defaults, mode: 'host', accessKey: 'NEW567' }); // .bak still holds OLD234
+  store.saveKey('NEW567');
+  fs.writeFileSync(store.file, '');
+  assert.strictEqual(store.load().config.accessKey, 'NEW567');
+});
+
+test('config: config.json and its backup deleted, database + code file present → still the main computer', () => {
+  const dir = tmp();
+  const store = createConfigStore({ dir, defaults, hasDatabase: () => true });
+  store.saveKey('KEEP89');
+  const { config } = store.load();
+  assert.strictEqual(config.mode, 'host');
+  assert.strictEqual(config.accessKey, 'KEEP89');
+});
+
 test('config: a PC without the database is not turned into the main computer', () => {
   const dir = tmp();
   const store = createConfigStore({ dir, defaults, hasDatabase: () => false });

@@ -573,7 +573,8 @@ function registerIpc() {
     'app:resetMode': () => allowed('settings.network', { offline: true }),
     'app:updateLocal': (patch) => (patch && (patch.hdm || patch.thermal) ? allowed('settings.hdm') : true),
     'host:newKey': () => allowed('settings.network'),
-    'net:firewallCheck': () => allowed('settings.network'),
+    // A client must be able to diagnose a main computer that is off (permissions can't be read then).
+    'net:firewallCheck': () => allowed('settings.network', { offline: config.mode === 'client' }),
     'net:firewallFix': () => allowed('settings.network'),
     'hdm:print': (r) => allowed(r?.practice ? ['settings.hdm'] : ['payments.take', 'payments.hdm']),
     'hdm:test': () => allowed('settings.hdm'),
@@ -1330,6 +1331,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     config = loadConfig();
+    if (configRecovered) saveConfig(); // don't leave the broken / missing file on disk until the next save
     authToken = config.authToken || null;
     // A marker left by the previous run = it did not end with a clean quit.
     lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));

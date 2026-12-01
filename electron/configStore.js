@@ -24,14 +24,17 @@ function createConfigStore({ dir, defaults, hasDatabase = () => false }) {
     const config = { ...defaults, ...(r.data || {}) };
     const recovered = [];
     if (r.from && r.from !== 'main') recovered.push(`config-${r.from}`);
-    // config.json broken with no good copy, but this PC holds the club's database: it is the main computer.
-    if (!r.data && r.broken && hasDatabase()) {
+    // config.json broken or gone (and its backup too), but this PC holds the club's database and the main
+    // computer's code file: it is the main computer.
+    if (!r.data && (r.broken || readKey()) && hasDatabase()) {
       config.mode = 'host';
       recovered.push('mode');
     }
-    if (config.mode === 'host' && !config.accessKey) {
+    // host-key.json is written on every code change, so it is newer than a config.json.bak that may still hold
+    // the code from before a «new code» — the code the other PCs were given wins.
+    if (config.mode === 'host') {
       const k = readKey();
-      if (k) {
+      if (k && k !== config.accessKey) {
         config.accessKey = k;
         recovered.push('accessKey');
       }
