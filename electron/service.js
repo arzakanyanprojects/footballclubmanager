@@ -931,6 +931,12 @@ function createService(db, { onWrite, getNotify } = {}) {
            FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE s.status = 'active' AND s.individual = 0 AND in_scope(s.group_id)`
         ),
         newThisMonth: one(`SELECT COUNT(*) AS n FROM students WHERE substr(join_date, 1, 7) = :period AND individual = 0 AND in_scope(group_id)`, { period }).n,
+        // Students terminated this month: made inactive with a leave date («Դադարեցման ամսաթիվ») in this month.
+        leftThisMonth: one(
+          `SELECT COUNT(*) AS n FROM students
+           WHERE status = 'inactive' AND substr(IFNULL(leave_date, ''), 1, 7) = :period AND individual = 0 AND in_scope(group_id)`,
+          { period }
+        ).n,
         collectedThisMonth: byPeriod[period] || 0,
         collectedLastMonth: byPeriod[addMonths(period, -1)] || 0,
         // Today's sales: the payments taken today, and how much of it went through the ՀԴՄ.
