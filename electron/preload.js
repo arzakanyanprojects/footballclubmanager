@@ -74,6 +74,12 @@ contextBridge.exposeInMainWorld('fc', {
   printerAddress: (name) => ipcRenderer.invoke('printers:address', name),
   hdmTest: (settings) => ipcRenderer.invoke('hdm:test', settings),
   hdmAction: (req) => ipcRenderer.invoke('hdm:action', req),
+  diagnostics: {
+    get: () => ipcRenderer.invoke('diagnostics:get'),
+    set: (opts) => ipcRenderer.invoke('diagnostics:set', opts),
+  },
+  // The page's own errors (ErrorBoundary): fire and forget, never answered, never shown.
+  reportUiError: (e) => ipcRenderer.send('telemetry:uiError', { message: String(e?.message ?? '').slice(0, 300), stack: String(e?.stack ?? '').slice(0, 4000) }),
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),
