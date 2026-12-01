@@ -108,6 +108,19 @@ tests/telemetry.*.test.js
 - [ ] **Step 1: Failing tests:** `backup success records lastLocalAt, failure records lastError, survives reopen`; `/club-join without key → 401, with key → joinSecret`; `/club-join with no secret → 404`; `remote sends x-fc-pc headers and host reports the client via onClientSeen`; `host status has dbSizeBytes incl. wal and clientsConnected count`; `client status has hostReachable and no db fields`; `status contains no club user names or student data (keys whitelist)`.
 - [ ] **Steps 2–5:** fail → implement → pass → commit + push.
 
+## Amendments from the server build (2026-12-02) — binding, they override the tasks below where they differ
+
+The server (repo `fcmanager-server`, branch `step1`) was built and reviewed. Its final behaviour:
+
+- **installSecret (R20):** before its first `/v1/register`, each PC makes a random `installSecret` (≥ 32 bytes, base64url), **saves it power-safe in config first**, and sends it with every `/v1/register`. A re-register with the same `pcId` + the same `installSecret` is accepted as proof (token rotation) — this fixes a lost registration reply after a power cut.
+- **Register responses:** `200 { token, joinSecret? }` (joinSecret only to a host); `409 PC_EXISTS` (same pcId, no proof) → make a **fresh pcId** (and fresh installSecret) once and register again; `409 ROLE_CHANGE` → never change role, log an event; `403 REMOVED` → pause 24 h; `429` and `503 BUSY` → back off per `BACKOFF_MS`, never hammer.
+- **Host without join secret:** a host that has a token but no stored `joinSecret` calls `/v1/register` again (with its token/installSecret) to receive one — needed after approval/replacement.
+- **Status/events limits:** the server allows ~30 `/v1/status` and 30 `/v1/events` calls per 10 minutes per PC (429 beyond) and refuses (503) when its own disk is nearly full — the sender must treat both as "retry later", keep the queue, never drop data for them.
+- **Unapproved PCs** get no history on the server — nothing to do in the app.
+- **Fixed error texts (R I6):** the server groups errors by `area + message` (digits, hex and UUIDs are normalised there, but don't rely on it): the logger must send a **fixed message text** per kind of error and put variable details (IDs, numbers, error codes) in a separate field/stack, never inside `message`. Add `details` (string ≤ 500 chars, scrubbed) to the event payload only if the server schema accepts it — check `src/apps/ingest.js` of the server repo; otherwise append details to `stack`.
+- **Names:** texts built from `clubName`/`pcName` are cut and stripped by the server for unapproved entries; still send plain names (no URLs).
+- **Time:** the server uses its own receive time; the PC's `at` is display-only. Events dated > 1 h before they arrive are treated as an offline backlog (not counted in bursts) — so always send the real `at`.
+
 ### Task A4: Sender (register, send, ack, backoff)
 
 **Files:** Create `electron/telemetry/sender.js`; Test `tests/telemetry.sender.test.js` (fake server via `http.createServer` on a random port)
