@@ -136,3 +136,16 @@ test('a part chosen by hand needs «payments.waive» (it takes less than the fee
   // By the holidays (no part chosen) is still allowed: December comes to 15 000 by itself.
   assert.equal(ok(pay('2026-12', null)).total, 15000);
 });
+
+test('un-paying or changing the amount clears month_part (a later full payment must not print × 0.500)', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  let c = monthly(service, studentId, '2026-12');
+  ok(service.call('charges.markUnpaid', { id: c.id }));
+  assert.equal(monthly(service, studentId, '2026-12').month_part ?? null, null);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  c = monthly(service, studentId, '2026-12');
+  ok(service.call('charges.update', { id: c.id, version: c.version, amount: 30000 }));
+  assert.equal(monthly(service, studentId, '2026-12').month_part ?? null, null);
+});

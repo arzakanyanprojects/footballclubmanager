@@ -540,7 +540,9 @@ export const monthPart = (period, club, joinDate) => studentMonthFee(1000, perio
 export function chargePart(c, club, fee) {
   if (c?.kind !== 'monthly' || c.individual) return 0;
   const saved = Number(c.month_part);
-  if (saved > 0) return saved < 1 ? saved : 0;
+  // A saved part counts only while the amount still fits it (≤ fee × part, a discount may make it less): a charge
+  // later paid in full must not print 60000.00 × 0.500 on the fiscal receipt.
+  if (saved > 0) return saved < 1 && Number(c.amount) <= Math.round(Number(fee) * saved) ? saved : 0;
   const p = monthPart(c.period, club, c.join_date);
   return p > 0 && p < 1 && !c.excused_by && Number(c.amount) === Math.round(Number(fee) * p) ? p : 0;
 }

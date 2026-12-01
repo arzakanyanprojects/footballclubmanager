@@ -2247,8 +2247,10 @@ function createService(db, { onWrite, getNotify } = {}) {
         if (target?.status === 'paid') throw new AppError('MONTH_ALREADY_PAID');
         if (target) run('DELETE FROM charges WHERE id = :id', { id: target.id });
         dueDate = `${p.period}-${pad(int(settings().due_day, 15))}`;
-        run('UPDATE charges SET period = :period WHERE id = :id', { id: c.id, period: p.period });
+        run('UPDATE charges SET period = :period, month_part = NULL WHERE id = :id', { id: c.id, period: p.period });
       }
+      // A new amount no longer matches the part it was paid for (the receipt line would be wrong).
+      if (amount !== c.amount) run('UPDATE charges SET month_part = NULL WHERE id = :id', { id: c.id });
       run(
         `UPDATE charges SET amount = :amount, description = :description, due_date = :dueDate, note = :note,
                 quantity = :quantity, paid_at = CASE WHEN status = 'paid' THEN IFNULL(:paidAt, paid_at) ELSE paid_at END,
@@ -2293,7 +2295,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         const amount = amounts[id] == null || amounts[id] === '' ? c.amount : int(amounts[id], c.amount);
         if (amount <= 0) throw new AppError('AMOUNT_REQUIRED');
         run(
-          `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user
+          `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user,
+                  month_part = NULL
            WHERE id = :id`,
           { id, amount, paidAt: str(paidAt) || today(), method: methodOf(method), user: ctx.user || null }
         );
@@ -2315,7 +2318,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     'charges.markUnpaid': ({ id }, ctx) => {
       const c = one('SELECT student_id, amount FROM charges WHERE id = :id', { id });
       if (!c) throw new AppError('NOT_FOUND');
-      run(`UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL, excused_by = NULL WHERE id = :id`, { id });
+      run(`UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL, excused_by = NULL, month_part = NULL WHERE id = :id`, { id });
       log(ctx, 'charge.unpaid', `${studentName(c.student_id)} — ${c.amount}`, c.student_id, chargeMeta(id));
       return true;
     },
@@ -2442,7 +2445,7 @@ function createService(db, { onWrite, getNotify } = {}) {
         run(
           `UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL,
              note = TRIM(IFNULL(note, '') || ' ' || :mark), hdm_receipt = NULL, hdm_crn = NULL, hdm_fiscal = NULL, hdm_at = NULL,
-             hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL
+             hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL, month_part = NULL
            WHERE id = :id`,
           { id: r.id, mark: `[ՀԴՄ վերադարձ ${str(returnNo) || ''} ← № ${str(receipt)}]` }
         );
