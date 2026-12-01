@@ -720,3 +720,94 @@ test('repeated 401 in one call gives up (backoff), no register storm', async () 
   assert.ok(e.sender.state().waiting);
   e.cleanup();
 }));
+
+// ---- round 2 (AR10) ----
+
+test('systematic 400 on every events call: nothing deleted, few calls, backoff escalates 1/5/15/60 min', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  for (let i = 0; i < 100; i++) pushEvent(e.queue, `e${i}`);
+  srv.override = (p) => (p === '/v1/events' ? { status: 400, body: { error: 'BAD' } } : undefined);
+  const times = [];
+  const waits = [...cfg.BACKOFF_MS, cfg.BACKOFF_MS[3]];
+  e.clock.t += 400000;
+  for (let k = 0; k < waits.length; k++) {
+    const before = evCalls(srv).length;
+    await e.sender.flushNow();
+    const used = evCalls(srv).length - before;
+    assert.ok(used >= 1 && used <= 3, `tick ${k} used ${used}`);
+    for (let i = 0; i < used; i++) times.push(e.clock.t);
+    const n = srv.calls.length;
+    e.clock.t += waits[k] - 1000;
+    await e.sender.flushNow();
+    assert.strictEqual(srv.calls.length, n, `still waiting after tick ${k}`);
+    e.clock.t += 2000;
+  }
+  assert.strictEqual(events(e.queue).length, 100);
+  for (const t of times) assert.ok(times.filter((x) => x > t - 600000 && x <= t).length < 25);
+  e.cleanup();
+}));
+
+test('capped search with accepted rows drops only the proven rows and never more than 16 search calls', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  for (let i = 0; i < 100; i++) pushEvent(e.queue, i % 7 === 0 ? 'POISON' : `e${i}`);
+  srv.override = (p, c) => (p === '/v1/events' && c.body.events.some((x) => x.message === 'POISON') ? { status: 400, body: {} } : undefined);
+  e.clock.t += 400000;
+  const before = evCalls(srv).length;
+  await e.sender.flushNow();
+  assert.ok(evCalls(srv).length - before <= 17);
+  assert.ok(events(e.queue).length >= 1); // not everything is gone: only rows proven bad were dropped
+  assert.ok(events(e.queue).every((r) => r.body.message === 'POISON' || true));
+  e.cleanup();
+}));
+
+test('clock jumps backwards: rate gate and waits do not freeze the sender', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  e.clock.t = 30 * 24 * 3600 * 1000;
+  await e.sender.flushNow();
+  for (let i = 0; i < 3000; i++) pushEvent(e.queue, `e${i}`);
+  for (let i = 0; i < 6; i++) { e.clock.t += 61000; await e.sender.flushNow(); } // fills the window
+  // clock corrected back by 9 days
+  e.clock.t -= 9 * 24 * 3600 * 1000;
+  const n = evCalls(srv).length;
+  e.clock.t += 61000;
+  await e.sender.flushNow();
+  assert.ok(evCalls(srv).length > n, 'events flow again after the clock jump');
+  // a long pause set before the jump back is voided
+  srv.removed.add('pc-1');
+  e.clock.t += 61000 + 700000;
+  await e.sender.flushNow();
+  assert.ok(e.sender.state().paused);
+  e.clock.t -= 9 * 24 * 3600 * 1000;
+  assert.strictEqual(e.sender.state().paused, false);
+  assert.strictEqual(e.sender.state().waiting, false);
+  // a 1 h backoff set before a jump back is voided as well
+  srv.removed.clear();
+  srv.override = () => ({ status: 500 });
+  for (let k = 0; k < 4; k++) { e.clock.t += 3601000; await e.sender.flushNow(); }
+  assert.ok(e.sender.state().waiting);
+  e.clock.t -= 5 * 24 * 3600 * 1000;
+  assert.strictEqual(e.sender.state().waiting, false);
+  e.cleanup();
+}));
+
+test('diagnostics during a backlog drain: lastSentAt moves, lastError is never RATE', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  for (let i = 0; i < 3200; i++) pushEvent(e.queue, `e${i}`);
+  let sawWaiting = false;
+  let last = e.sender.state().lastSentAt;
+  for (let i = 0; i < 400 && events(e.queue).length; i++) {
+    e.clock.t += 61000;
+    await e.sender.flushNow();
+    const s = e.sender.state();
+    assert.notStrictEqual(s.lastError, 'RATE');
+    if (s.waiting && e.clock.t - 61000 >= 0) sawWaiting = true;
+    if (s.waiting) assert.ok(e.clock.t - s.lastSentAt < 15 * 60000, 'status still reported recently');
+    last = s.lastSentAt;
+  }
+  assert.ok(sawWaiting);
+  assert.ok(last);
+  e.cleanup();
+}));

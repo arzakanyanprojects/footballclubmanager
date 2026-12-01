@@ -22,6 +22,7 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 const WINDOW_MS = 10 * 60 * 1000; // the server limits each route to 30 calls per PC per 10 minutes
 const WINDOW_MAX = 25; // we stay below it (room for a 401 retry)
 const MAX_RETRY_AFTER_MS = 3600 * 1000;
+const MAX_SEARCH_CALLS = 16; // per bisect search
 
 class Halt extends Error {
   constructor(kind, reason, retryAfterMs) {
@@ -158,6 +159,8 @@ function createSender(deps) {
     const list = calls[path];
     if (!list) return;
     const t = now();
+    // the clock may have been corrected backwards after a power cut: entries "from the future" are void
+    while (list.length && list[list.length - 1] > t) list.pop();
     while (list.length && list[0] <= t - WINDOW_MS) list.shift();
     if (list.length >= WINDOW_MAX) throw new Halt('soft', 'RATE', list[0] + WINDOW_MS - t + 1000);
     list.push(t);
@@ -262,6 +265,7 @@ function createSender(deps) {
     if (res.status === 200) {
       // only the real server answers {ok:true}; a captive-portal page confirms nothing
       if (!res.json || res.json.ok !== true) throw new Halt('backoff', 'BAD_REPLY');
+      lastSentAt = now(); // diagnostics: a confirmed status counts even if the backlog drain continues later
       if (pendingStatus) { try { queue.ack([pendingStatus]); } catch {} }
       pendingStatus = null;
     } else {
@@ -328,32 +332,59 @@ function createSender(deps) {
         throw err;
       }
     };
-    const go = async (list, known) => {
-      if (!known) {
-        const res = await send(list);
-        if (res.status === 200) {
-          const ids = new Set(list.map((e) => e.uuid));
-          const acc = res.json && Array.isArray(res.json.accepted) ? res.json.accepted.filter((u) => ids.has(u)) : [];
-          if (!acc.length) throw new Halt('backoff', 'BAD_REPLY');
-          ackSafe(acc);
-          accepted += acc.length;
-          return;
-        }
-      }
+    let searchCalls = 0;
+    const capped = new Error('cap');
+    // true = the server took (part of) the list
+    const probe = async (list) => {
+      if (searchCalls >= MAX_SEARCH_CALLS) throw capped;
+      searchCalls++;
+      const res = await send(list);
+      if (res.status !== 200) return false;
+      const ids = new Set(list.map((e) => e.uuid));
+      const acc = res.json && Array.isArray(res.json.accepted) ? res.json.accepted.filter((u) => ids.has(u)) : [];
+      if (!acc.length) throw new Halt('backoff', 'BAD_REPLY');
+      ackSafe(acc);
+      accepted += acc.length;
+      return true;
+    };
+    // `list` is known to be refused as a whole
+    const go = async (list) => {
       if (list.length === 1) { bad.push(list[0].uuid); return; }
       const mid = list.length >> 1;
-      await go(list.slice(0, mid), false);
-      await go(list.slice(mid), false);
+      const halves = [list.slice(0, mid), list.slice(mid)];
+      const refused = [];
+      for (const h of halves) if (!(await probe(h))) refused.push(h);
+      // both halves refused and nothing accepted so far: the server refuses everything (schema change,
+      // proxy) - keep all rows and back off properly instead of walking the whole tree
+      if (accepted === 0) throw new Halt('backoff', 'REFUSED');
+      for (const h of refused) await go(h);
     };
-    await go(batch, true);
+    try {
+      await go(batch);
+    } catch (err) {
+      if (err !== capped) throw err;
+      if (accepted === 0) throw new Halt('backoff', 'REFUSED');
+    }
     if (!bad.length) return;
     if (accepted === 0) throw new Halt('backoff', 'REFUSED'); // nothing proves the rows are at fault: keep them
     log('warn', 'dropped events the server refuses');
     ackSafe(bad);
   }
 
+  // After a backwards clock jump, waits that are longer than they can ever legitimately be are void.
+  function sanitizeClock() {
+    const t = now();
+    if (pausedUntil - t > PAUSE_MS) pausedUntil = 0;
+    if (pausedUntil > t) {
+      if (blockedUntil - t > PAUSE_MS) blockedUntil = pausedUntil;
+    } else if (blockedUntil - t > MAX_RETRY_AFTER_MS + 1000) {
+      blockedUntil = 0;
+    }
+    if (noSecretRetryAt - t > NO_SECRET_RETRY_MS) noSecretRetryAt = 0;
+  }
+
   function applyHalt(h) {
-    lastError = h.reason;
+    if (h.reason !== 'RATE') lastError = h.reason;
     if (h.kind === 'soft') {
       const floor = h.reason === 'RATE' ? 0 : backoffMs[Math.min(fails, backoffMs.length - 1)];
       blockedUntil = now() + Math.max(floor, Math.min(h.retryAfterMs, MAX_RETRY_AFTER_MS));
@@ -372,6 +403,7 @@ function createSender(deps) {
 
   async function tickInner() {
     if (!base || !fetchImpl || stopped) return;
+    sanitizeClock();
     if (now() < blockedUntil) return;
     more = false;
     const tk = { regs: 0 };
@@ -395,6 +427,7 @@ function createSender(deps) {
     if (!started || stopped || !base) return;
     try {
       if (timer != null) clearTimer(timer);
+      sanitizeClock();
       const wait = blockedUntil - now();
       const delay = wait > 0 ? wait : more ? CATCHUP_MS : defaults.STATUS_EVERY_MS;
       timer = setTimer(() => run(), delay);
@@ -434,6 +467,7 @@ function createSender(deps) {
       return run().catch(() => {});
     },
     state() {
+      sanitizeClock();
       const t = now();
       return { lastSentAt, lastError, waiting: t < blockedUntil, paused: t < pausedUntil };
     },
