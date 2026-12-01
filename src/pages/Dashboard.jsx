@@ -3,7 +3,7 @@ import { Users, Wallet, AlertTriangle, Plus, ChevronRight, FileClock, FileSpread
 import { useT, monthName } from '../i18n';
 import { useCan } from '../components/Auth';
 import { MessageButton, useMessenger } from '../components/Messenger';
-import { useRpc, rpc, compactMoney, fmtDate, fmtDateTime, money, todayIso, addDays, weekday } from '../lib';
+import { useRpc, rpc, compactMoney, fmtDate, fmtDateTime, money, todayIso, addDays, weekday, khNo } from '../lib';
 import { Avatar, Button, Empty, Loading, Modal, Money, Segmented, useClub } from '../components/ui';
 import { chargeLabel, MethodTag, PAYMENT_METHODS } from './Payments';
 import { ReportsModal } from '../components/Reports';
@@ -483,7 +483,7 @@ function TodaySalesModal({ nav, onClose }) {
                   <td className="nowrap">
                     <MethodTag method={r.method} />
                   </td>
-                  <td className="muted nowrap">{r.hdm_receipt || '—'}</td>
+                  <td className="muted nowrap">{khNo(r.hdm_receipt) || '—'}</td>
                   {showWho && <td className="muted">{r.paid_by_name || '—'}</td>}
                   <td className="num strong nowrap">{money(r.amount, currency)}</td>
                 </tr>

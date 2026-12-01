@@ -2915,7 +2915,9 @@ function createService(db, { onWrite, getNotify } = {}) {
               full = r.kind === 'monthly' && ['siblings', 'half', 'orphan', 'staff', 'order'].includes(r.category) && Number(r.group_fee) > 0
                 ? Math.max(studentFee(r.group_fee, r.period, r.join_date), r.amount)
                 : r.amount;
-            return { day: r.day, receipt: r.hdm_receipt, code: line.code, name: line.name, unit: line.unit, amount: r.amount, full: Math.max(full, r.amount) };
+            // ԿՀ as the ՀԴՄ prints it: 00001211.
+            const receipt = /^\d+$/.test(String(r.hdm_receipt ?? '')) ? String(r.hdm_receipt).padStart(8, '0') : r.hdm_receipt;
+            return { day: r.day, receipt, code: line.code, name: line.name, unit: line.unit, amount: r.amount, full: Math.max(full, r.amount) };
           });
         }
         case 'hdmReceipts':
