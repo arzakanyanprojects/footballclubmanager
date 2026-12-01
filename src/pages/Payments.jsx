@@ -479,7 +479,16 @@ export function ChargesTable({ rows, showStudent, selectable, onOpenStudent, stu
       )}
       {editing && (
         <EditChargeModal
-          charge={{ ...editing, group_id: editing.group_id ?? student?.group_id, service: editing.service ?? student?.service }}
+          // From the student profile the charge rows have no student fields: without the student's own fee a later
+          // «Print ՀԴՄ receipt» took the share as 1 (December + 50% printed 30000 × 1, 75%, 85.51 instead of × 0.500).
+          charge={{
+            ...editing,
+            group_id: editing.group_id ?? student?.group_id,
+            service: editing.service ?? student?.service,
+            student_fee: editing.student_fee ?? student?.monthly_fee,
+            join_date: editing.join_date ?? student?.join_date,
+            individual: editing.individual ?? student?.individual,
+          }}
           onClose={() => setEditing(null)}
           onPrint={printReceipt}
         />
