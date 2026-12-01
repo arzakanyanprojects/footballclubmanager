@@ -5,6 +5,37 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## Remote support (only after the club approves)
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
+
+### What we want
+We can connect to a club's PC to help them, **only after they approve**, as a support service.
+
+### Plan
+1. **First: ready-made remote desktop, self-hosted on our VPS.** RustDesk (open source, like
+   AnyDesk) with its server (ID + relay) on our VPS, so sessions go through our server.
+   - In FC Manager: a **«Support» button** (hy + en) that starts RustDesk, shows the club's ID
+     and tells us (e.g. Telegram to us) that the club is waiting for help.
+   - The club must press **Accept** for every session; they can end it any time.
+   - Covers app, Windows, printer/HDM and network problems.
+2. **Later: remote diagnostics without the screen** (works with the log-reporting item): after
+   approval we see logs, settings, backup status, version, disk space, HDM connection test.
+   Often enough to find the problem without disturbing the club.
+3. **Only if clubs complain about privacy:** support built into the app that shares only the
+   FC Manager window (WebRTC through a relay on the VPS, banner «Support connected», End
+   button). Large work; doesn't help with Windows/printer problems.
+
+### Rules (any option)
+- No silent access: every session needs the club's approval at that moment.
+- The club always sees that we are connected and can stop it.
+- Every session is logged (who, when, how long), kept on the VPS.
+- During support we see students' and parents' personal data — cover this in the licence /
+  service terms.
+- The RustDesk server must be secured like the rest of the VPS (keys, firewall, updates).
+
+---
+
 ## Demo version (7 days)
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium (builds on the licence item)
