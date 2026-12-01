@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Database, Printer, Plus, Workflow } from 'lucide-react';
+import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Database, Printer, Plus, Workflow } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { useT, monthName } from '../i18n';
 import { feeShares, parseHolidays } from '../holidays';
@@ -371,6 +371,10 @@ function NetworkSettings({ appState, setAppState }) {
   const toast = useToast();
   const host = appState.host;
   const isHost = appState.config.mode === 'host';
+  const [showCode, setShowCode] = useState(false);
+  // The code is masked until the eye is pressed (someone may be looking at the screen).
+  const code = (k) => (k ? (showCode ? k : '•'.repeat(k.length)) : '');
+  const eye = <Button icon={showCode ? EyeOff : Eye} title={t(showCode ? 'settings.hideCode' : 'settings.showCode')} onClick={() => setShowCode((v) => !v)} />;
 
   const switchMode = async () => {
     if (!(await confirm({ title: t('settings.changeMode'), text: t('settings.changeModeConfirm'), confirmLabel: t('settings.changeMode') }))) return;
@@ -410,7 +414,8 @@ function NetworkSettings({ appState, setAppState }) {
                 </Field>
                 <Field label={t('setup.accessCode')}>
                   <div className="row">
-                    <span className="code-box">{host.accessKey}</span>
+                    <span className="code-box">{code(host.accessKey)}</span>
+                    {host.accessKey && eye}
                     <Button
                       icon={Copy}
                       onClick={() => {
@@ -441,7 +446,10 @@ function NetworkSettings({ appState, setAppState }) {
                   {appState.config.hostAddress}:{appState.config.hostPort}
                 </dd>
                 <dt>{t('setup.accessCode')}</dt>
-                <dd>{appState.config.accessKey}</dd>
+                <dd className="row">
+                {code(appState.config.accessKey)}
+                {appState.config.accessKey && eye}
+              </dd>
               </dl>
               <FirewallCheck isHost={false} />
             </>
