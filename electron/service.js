@@ -937,6 +937,12 @@ function createService(db, { onWrite, getNotify } = {}) {
            WHERE status = 'inactive' AND substr(IFNULL(leave_date, ''), 1, 7) = :period AND individual = 0 AND in_scope(group_id)`,
           { period }
         ).n,
+        // Of those, the ones the club closed on its own side («Միակողմանի դադարեցում»).
+        leftUnilateralThisMonth: one(
+          `SELECT COUNT(*) AS n FROM students
+           WHERE status = 'inactive' AND unilateral = 1 AND substr(IFNULL(leave_date, ''), 1, 7) = :period AND individual = 0 AND in_scope(group_id)`,
+          { period }
+        ).n,
         collectedThisMonth: byPeriod[period] || 0,
         collectedLastMonth: byPeriod[addMonths(period, -1)] || 0,
         // Today's sales: the payments taken today, and how much of it went through the ՀԴՄ.

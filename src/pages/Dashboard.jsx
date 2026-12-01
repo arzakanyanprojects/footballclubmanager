@@ -68,7 +68,10 @@ export default function Dashboard({ nav }) {
             )}
           </div>
           <div className="stat-sub">{t('dash.newThisMonth', { n: data.newThisMonth })}</div>
-          <div className="stat-sub">{t('dash.leftThisMonth', { n: data.leftThisMonth || 0 })}</div>
+          <div className="stat-sub">
+            {t('dash.leftThisMonth', { n: data.leftThisMonth || 0 })}
+            {data.leftUnilateralThisMonth > 0 && ` ${t('dash.leftUnilateral', { n: data.leftUnilateralThisMonth })}`}
+          </div>
         </div>
         <div className="card stat">
           <div className="stat-top">

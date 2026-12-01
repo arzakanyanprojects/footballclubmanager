@@ -21,10 +21,11 @@ test('the active students card counts the students terminated this month', () =>
   assert.equal(ok(service.call('dashboard.summary')).leftThisMonth, 0);
 
   ok(service.call('students.terminate', { id: studentId, date: `${period}-01`, reason: 'տեղափոխվել է' }));
-  ok(service.call('students.terminate', { id: b, date: `${period}-02` }));
+  ok(service.call('students.terminate', { id: b, date: `${period}-02`, unilateral: true }));
   ok(service.call('students.terminate', { id: c, date: prevDay })); // last month: not counted
 
   const d = ok(service.call('dashboard.summary'));
   assert.equal(d.leftThisMonth, 2);
+  assert.equal(d.leftUnilateralThisMonth, 1);
   assert.equal(d.activeStudents, 1);
 });
