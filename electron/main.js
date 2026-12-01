@@ -21,7 +21,7 @@ const escpos = require('./escpos');
 // This app window, for edit locks (one person on two computers is two editors).
 const INSTANCE_ID = crypto.randomBytes(8).toString('hex');
 const { createGDrive } = require('./gdrive');
-const { createBackups, copyReplace } = require('./backups');
+const { createBackups, copyReplace, cloudDailyToDelete, cloudDailyName, CLOUD_DAILY_RE } = require('./backups');
 const { createConfigStore } = require('./configStore');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
@@ -31,6 +31,7 @@ const DEFAULT_PORT = 47800;
 const BACKUPS_KEPT = 30;
 const CLOUD_EVERY_MS = 30 * 60 * 1000;
 const CLOUD_NAME = 'fcmanager-latest.db';
+const CLOUD_DAILY_KEEP = 14;
 
 let win = null;
 let tray = null;
@@ -304,7 +305,20 @@ function cloudCopy(file) {
     const folder = cloudFolder();
     if (!folder) throw Object.assign(new Error('NO_ONEDRIVE'), { code: 'NO_ONEDRIVE' });
     fs.mkdirSync(folder, { recursive: true });
-    copyReplace(file, path.join(folder, CLOUD_NAME));
+    const latest = path.join(folder, CLOUD_NAME);
+    copyReplace(file, latest);
+    // One dated copy per day, kept for the last 14 days; only files named exactly like it are ever deleted.
+    try {
+      const daily = path.join(folder, cloudDailyName());
+      if (!fs.existsSync(daily)) copyReplace(latest, daily);
+      for (const n of cloudDailyToDelete(fs.readdirSync(folder).filter((f) => CLOUD_DAILY_RE.test(f)), CLOUD_DAILY_KEEP)) {
+        try {
+          fs.unlinkSync(path.join(folder, n));
+        } catch {}
+      }
+    } catch (err) {
+      console.error('[backup] OneDrive daily copy failed:', err.message);
+    }
     config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: CLOUD_NAME, lastError: null };
   } catch (err) {
     console.error('[backup] OneDrive copy failed:', err.message);
@@ -328,7 +342,19 @@ function cloudSync({ only = null } = {}) {
     if (!needOd && !needGd) return;
     const file = backups.latest();
     if (needOd) cloudCopy(file);
-    if (needGd) gdrive.upload(file, { name: CLOUD_NAME });
+    if (needGd) {
+      gdrive.upload(file, { name: CLOUD_NAME });
+      // Once a day: also a dated copy (same name → updated, not duplicated, after a restart); then trim to 14 days.
+      const today = cloudDailyName();
+      if (config.gdrive.lastDailyCloud !== today) {
+        gdrive.upload(file, { name: today }).then((done) => {
+          if (!done) return;
+          config.gdrive = { ...config.gdrive, lastDailyCloud: today };
+          saveConfig();
+          gdrive.pruneDailyCloud(CLOUD_DAILY_KEEP);
+        });
+      }
+    }
   } catch (err) {
     console.error('[backup] cloud copy failed:', err.message);
   }

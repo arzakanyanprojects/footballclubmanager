@@ -191,4 +191,13 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
   return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop };
 }
 
-module.exports = { createBackups, copyReplace };
+// Cloud daily copies: fcmanager-YYYY-MM-DD-cloud.db. Returns the names to delete — only names of exactly that
+// shape, beyond the newest `keep` (by name). Anything else (fcmanager-latest.db, the user's own files) is never returned.
+const CLOUD_DAILY_RE = /^fcmanager-\d{4}-\d{2}-\d{2}-cloud\.db$/;
+const cloudDailyName = (d = new Date()) => `fcmanager-${day(d)}-cloud.db`;
+function cloudDailyToDelete(names, keep = 14) {
+  const matching = [...new Set((names || []).filter((n) => typeof n === 'string' && CLOUD_DAILY_RE.test(n)))].sort().reverse();
+  return matching.slice(Math.max(0, keep));
+}
+
+module.exports = { createBackups, copyReplace, cloudDailyToDelete, cloudDailyName, CLOUD_DAILY_RE };

@@ -181,3 +181,17 @@ test('copyReplace replaces the same file name and leaves no .tmp', () => {
   assert.equal(fs.readFileSync(dest, 'utf8'), 'two');
   assert.deepEqual(fs.readdirSync(path.dirname(dest)).sort(), ['fcmanager-latest.db', 'fcmanager-old.db']);
 });
+
+test('cloudDailyToDelete: keeps the newest 14 by name, never touches other files', () => {
+  const { cloudDailyToDelete, cloudDailyName } = require('../electron/backups');
+  const names = [];
+  for (let d = 1; d <= 16; d++) names.push(`fcmanager-2026-11-${String(d).padStart(2, '0')}-cloud.db`);
+  const others = ['fcmanager-latest.db', 'fcmanager-2026-01-01.db', 'fcmanager-2026-01-01-cloud.db.bak', 'notes.txt', 'my-fcmanager-2026-01-01-cloud.db', 'fcmanager-2026-1-1-cloud.db'];
+  const shuffled = [...others, ...names].reverse();
+  assert.deepEqual(cloudDailyToDelete(shuffled).sort(), ['fcmanager-2026-11-01-cloud.db', 'fcmanager-2026-11-02-cloud.db']);
+  assert.deepEqual(cloudDailyToDelete(names.slice(0, 14)), []);
+  assert.deepEqual(cloudDailyToDelete(others), []);
+  assert.deepEqual(cloudDailyToDelete([]), []);
+  assert.deepEqual(cloudDailyToDelete(names, 15), ['fcmanager-2026-11-01-cloud.db']);
+  assert.match(cloudDailyName(new Date(2026, 11, 1)), /^fcmanager-2026-12-01-cloud\.db$/);
+});

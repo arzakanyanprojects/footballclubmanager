@@ -6,6 +6,7 @@ const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { cloudDailyToDelete } = require('./backups');
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER_NAME = 'FC Manager Backups';
@@ -172,6 +173,23 @@ function createGDrive({ getCfg, setCfg, encrypt, decrypt, openUrl, keep = 30, la
     for (const f of files.slice(keep)) await api('DELETE', `${E.api}/files/${encodeURIComponent(f.id)}`).catch(() => {});
   }
 
+  // Deletes only Drive files named fcmanager-YYYY-MM-DD-cloud.db beyond the newest `keepDays`. Queued; never throws.
+  function pruneDailyCloud(keepDays = 14) {
+    queue = queue.then(async () => {
+      try {
+        const E = endpoints();
+        const files = await listFiles();
+        const drop = new Set(cloudDailyToDelete(files.map((f) => f.name), keepDays));
+        for (const f of files) {
+          if (drop.has(f.name)) await api('DELETE', `${E.api}/files/${encodeURIComponent(f.id)}`).catch(() => {});
+        }
+      } catch (err) {
+        console.error('[gdrive] daily prune failed:', err.message);
+      }
+    });
+    return queue;
+  }
+
   // Queued: one upload at a time, in order. Never throws (the result is kept in the status).
   function upload(file, { force = false, name = null } = {}) {
     if (!force && !cfg().enabled) return Promise.resolve(false);
@@ -297,7 +315,7 @@ function createGDrive({ getCfg, setCfg, encrypt, decrypt, openUrl, keep = 30, la
     setCfg({ refresh: null, email: null, folderId: null, enabled: false, lastError: null });
   }
 
-  return { status, connect, disconnect, upload, list: listFiles, download, DriveError };
+  return { status, connect, disconnect, upload, pruneDailyCloud, list: listFiles, download, DriveError };
 }
 
 module.exports = { createGDrive };
