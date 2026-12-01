@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2, UserRound, CalendarPlus, CheckCircle2 } from 'lucide-react';
 import { useT, monthName } from '../i18n';
 import { useAuth } from '../components/Auth';
-import { useRpc, rpc, todayIso, currentPeriod, addMonths, daysInMonth, weekday, fmtDate } from '../lib';
+import { useRpc, rpc, todayIso, currentPeriod, addMonths, daysInMonth, weekday, fmtDate, khNo } from '../lib';
 import { Button, Empty, Field, Loading, Modal, Money, RowMenu, SearchBox, useAction, useConfirm } from '../components/ui';
 import { PayModal } from './Payments';
 
@@ -218,7 +218,7 @@ export default function Individual({ nav }) {
                             !pkg
                               ? t('individual.noPackage')
                               : pkg.status === 'paid'
-                                ? `${t('individual.paid')} · ${fmtDate(pkg.paid_at)}${pkg.hdm_receipt ? ` · ՀԴՄ ${pkg.hdm_receipt}` : ''}`
+                                ? `${t('individual.paid')} · ${fmtDate(pkg.paid_at)}${pkg.hdm_receipt ? ` · ՀԴՄ ${khNo(pkg.hdm_receipt)}` : ''}`
                                 : `${t('individual.unpaid')}${canPay ? ` — ${t('individual.pay')}` : ''}`
                           }
                         >

@@ -225,3 +225,7 @@ export function contractDocument(title, body) {
   p { margin: 0 0 7pt; }
 </style></head><body>${contractBodyHtml(body)}</body></html>`;
 }
+
+// A ՀԴՄ receipt number (ԿՀ) as the ՀԴՄ prints it: 8 digits with leading zeros (1211 → 00001211). Test-mode and
+// other non-numeric numbers stay as they are.
+export const khNo = (n) => (/^\d+$/.test(String(n ?? '')) ? String(n).padStart(8, '0') : n ?? '');

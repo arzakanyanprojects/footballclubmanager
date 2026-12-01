@@ -1,7 +1,7 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Printer, RotateCcw, CheckCircle2, AlertTriangle, PlugZap, FileText, Copy, Receipt, Wallet, ListOrdered, ChevronDown, ChevronRight } from 'lucide-react';
 import { useT } from '../i18n';
-import { rpc, money } from '../lib';
+import { rpc, money, khNo } from '../lib';
 import { Badge, Button, Field, Modal, useClub, useConfirm, useToast } from './ui';
 import { SERVICES } from '../clubLists';
 
@@ -61,7 +61,7 @@ export function HdmProvider({ settings, operator, children }) {
       print: (p) => (settings?.enabled ? open(p) : Promise.resolve(null)),
       // A full return receipt on the ՀԴՄ for a paid charge; its payments become unpaid again.
       returnReceipt: async (charge) => {
-        if (!(await confirm({ title: t('hdm.returnTitle'), text: t('hdm.returnConfirm', { no: charge.hdm_receipt }), confirmLabel: t('hdm.return') })))
+        if (!(await confirm({ title: t('hdm.returnTitle'), text: t('hdm.returnConfirm', { no: khNo(charge.hdm_receipt) }), confirmLabel: t('hdm.return') })))
           return false;
         const r = await window.fc.hdmAction({ kind: 'return', receiptNo: charge.hdm_receipt, crn: charge.hdm_crn || lastCrn() });
         if (!r.ok) {
@@ -69,7 +69,7 @@ export function HdmProvider({ settings, operator, children }) {
           return false;
         }
         await rpc('charges.receiptReturned', { receipt: charge.hdm_receipt, crn: charge.hdm_crn, returnNo: r.result.receiptNo });
-        toast.success(t('hdm.returned', { no: r.result.receiptNo }));
+        toast.success(t('hdm.returned', { no: khNo(r.result.receiptNo) }));
         return true;
       },
     }),
@@ -126,8 +126,8 @@ function ReceiptModal({ job, test, operator, onClose }) {
         label,
         amount: Number(amount),
         ...(Number(fullPrice) > Number(amount) ? { fullPrice: Number(fullPrice) } : {}),
-        // Part of a month: printed as the monthly fee × the part (30000.00 × 0.500).
-        ...(Number(part) > 0 && Number(part) < 1 && Number(monthPrice) > 0 ? { part: Number(part), monthPrice: Number(monthPrice), holiday: !!holiday } : {}),
+        // A month's fee: printed as the monthly fee × the share of the month (30000.00 × 1.000, × 0.500), then the discount.
+        ...(Number(monthPrice) > 0 ? { part: Number(part) > 0 && Number(part) <= 1 ? Number(part) : 1, monthPrice: Number(monthPrice), holiday: !!holiday } : {}),
       })),
       champ: !!job.champ,
       service: job.service || null,
@@ -312,7 +312,7 @@ function ReceiptSlip({ job, total, result, test, operator, faded }) {
       <div className="sep" />
       <div className="line">
         <span>{t('hdm.receiptNo')}</span>
-        <span>{result ? result.receiptNo : '……'}</span>
+        <span>{result ? khNo(result.receiptNo) : '……'}</span>
       </div>
       <div className="line">
         <span>{t('hdm.fiscalNo')}</span>

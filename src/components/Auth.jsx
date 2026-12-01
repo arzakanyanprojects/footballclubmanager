@@ -54,6 +54,13 @@ export function AuthGate({ children, appState, setAppState }) {
   const refresh = useCallback(async () => {
     try {
       setState(await rpc('auth.status'));
+      // This computer's state (with the network code etc.) is shown only to who may see it, so it was read without
+      // the secrets before anyone signed in: read it again for the user now signed in (or out). Without this the
+      // access code box in Settings stayed empty after signing in, as if the code had disappeared.
+      // Own try: a failure here must never land in the "no sign-in needed" branch below.
+      try {
+        setAppState?.(await window.fc.state());
+      } catch {}
     } catch {
       // A client PC that can't read the sign-in state from the main computer must NOT open the app as if no
       // sign-in were needed (it used to: «required: false»). It shows the "can't reach" screen until it can.

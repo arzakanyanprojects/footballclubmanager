@@ -31,6 +31,9 @@ const pct = (a, b) => (b ? Number(a || 0) / Number(b) : null);
 // '2026-11-15…' → '15/11/2026'
 const dayOf = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
 
+// A ՀԴՄ receipt number (ԿՀ) as the ՀԴՄ prints it: 8 digits with leading zeros (1211 → 00001211), kept as text.
+export const khNo = (n) => (/^\d+$/.test(String(n ?? '')) ? String(n).padStart(8, '0') : n ?? '');
+
 // Columns and rows of each report, ready for the Excel sheet.
 export function sheetOf(kind, rows, t) {
   const months = (s) => String(s || '').split(',').filter(Boolean).sort().map((p) => monthName(t, p)).join(', ');
@@ -61,9 +64,26 @@ export function sheetOf(kind, rows, t) {
           { key: 'monthly_fee', header: t('students.monthlyFee'), width: 14, type: 'money' }, { key: 'paid_total', header: t('reportsx.paidTotal'), width: 15, type: 'money', sum: true },
           { key: 'paid_in_range', header: t('reportsx.paidInRange'), width: 15, type: 'money', sum: true },
           { key: 'payments_text', header: t('reportsx.paymentsList'), width: 58, wrap: true },
-          { key: 'status_text', header: t('students.status'), width: 12 }, { key: 'notes', header: t('students.notes'), width: 36, wrap: true }],
+          { key: 'status_text', header: t('students.status'), width: 12 }, { key: 'notes', header: t('students.notes'), width: 36, wrap: true },
+          // At the end: what the contract needs, from the student's card.
+          { key: 'contract_no', header: t('students.contractNo'), width: 14 },
+          { key: 'contract_date', header: t('contracts.contractDate'), width: 13, type: 'date' },
+          { key: 'contract_start', header: t('contracts.startDate'), width: 13, type: 'date' },
+          { key: 'contract_end', header: t('contracts.endDate'), width: 13, type: 'date' },
+          { key: 'birth_date', header: t('students.birthDate'), width: 13, type: 'date' },
+          { key: 'document_no', header: t('students.documentNo'), width: 20 },
+          { key: 'address', header: t('students.address'), width: 30, wrap: true },
+          { key: 'parent_text', header: t('students.parent'), width: 26 },
+          { key: 'parent_phone', header: `${t('students.parent')}: ${t('parent.phone')}`, width: 15 },
+          { key: 'parent_email', header: `${t('students.parent')}: ${t('parent.email')}`, width: 24 },
+          { key: 'parent_doc_no', header: `${t('students.parent')}: ${t('parent.docNo')}`, width: 18 },
+          { key: 'parent_doc_issuer', header: `${t('students.parent')}: ${t('parent.docIssuer')}`, width: 14 },
+          { key: 'parent_doc_date', header: `${t('students.parent')}: ${t('parent.docDate')}`, width: 13, type: 'date' },
+          { key: 'parent_ssn', header: `${t('students.parent')}: ${t('parent.ssn')}`, width: 16 },
+          { key: 'parent_address', header: `${t('students.parent')}: ${t('parent.address')}`, width: 30, wrap: true }],
         rows: rows.map((r) => ({
           ...r,
+          parent_text: r.parent_full_name || r.parent_name || '',
           cat: cat(r),
           discount: Number(r.monthly_fee) === 0 ? '100%' : ['siblings', 'orphan', 'half'].includes(r.category) ? '50%' : '',
           status_text: t(`status.${r.status}`),
@@ -93,7 +113,7 @@ export function sheetOf(kind, rows, t) {
         columns: [idx, { key: 'paid_at', header: t('payments.paidAt'), width: 13, type: 'date' }, name, group, { key: 'what', header: t('payments.description'), width: 28 },
           { key: 'method_text', header: t('reports.type'), width: 14 }, { key: 'amount', header: t('payments.amount'), width: 15, type: 'money', sum: true },
           { key: 'receipt', header: t('thermal.hdmReceipt'), width: 13 }, { key: 'hdm_fiscal', header: t('thermal.fiscalNo'), width: 16 }],
-        rows: rows.map((r) => ({ ...r, what: chargeLabel(t, r), method_text: r.method ? t(`method.${r.method}`) : '', receipt: r.hdm_receipt || t('reportsx.noReceipt') })),
+        rows: rows.map((r) => ({ ...r, what: chargeLabel(t, r), method_text: r.method ? t(`method.${r.method}`) : '', receipt: r.hdm_receipt ? khNo(r.hdm_receipt) : t('reportsx.noReceipt') })),
       };
     case 'groupsSummary':
       return {

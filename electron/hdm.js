@@ -303,36 +303,48 @@ function discounted(i) {
   return { price: full, discount: round2(full - amount), discountType: 4 };
 }
 
-// One item of the fiscal receipt. A whole month: price (and the discount), quantity 1, the usual activity code
-// (85.51). Part of a month: the monthly fee × the part (quantity 0.500), under the part-month code (85.60).
+// One item of the fiscal receipt. The club's rule (2026-12): a month's fee (monthPrice given) is always the monthly
+// fee × the share of the month (30000.00 × 1.000, × 0.500 for half), then the discount line if less is paid.
+// Holiday months that are not paid as a whole month go under the holiday code (85.60), everything else 85.51.
+// Other payments (products, individual lessons): the price (and the discount), quantity 1.
 function receiptItem(settings, line, dep, i) {
-  const part = partOf(i);
+  const qty = partOf(i);
   return {
     dep,
-    qty: part || 1,
-    ...(part ? partDiscounted(i, part) : discounted(i)),
+    qty: qty || 1,
+    ...(qty ? partDiscounted(i, qty) : discounted(i)),
     productCode: line.code,
     productName: line.name,
-    // 85.60 is for holiday months only (accounting, 2026-12); other parts (joining late, chosen by hand) stay 85.51.
-    adgCode: String((part && i.holiday ? settings.partAdgCode || DEFAULTS.partAdgCode : settings.adgCode) || DEFAULTS.adgCode),
+    adgCode: String((qty && qty < 1 && i.holiday ? settings.partAdgCode || DEFAULTS.partAdgCode : settings.adgCode) || DEFAULTS.adgCode),
     unit: line.unit,
   };
 }
 
-// The part of the month a line is for (0 < part < 1, 3 decimals), or 0 for a whole month / not a monthly fee.
+// The quantity of a month's line (3 decimals: the ՀԴՄ's precision), or 0 when it is not a month's fee.
+// The share is rounded to 3 decimals; when that would come to less than the amount paid (a share such as
+// 7000 / 30000 = 0.2333…), it is rounded up instead (0.234 → 7020.00) and the few dram over go as the discount,
+// so the receipt's total is always exactly what was paid.
 const round3 = (n) => Math.round(Number(n) * 1000) / 1000;
+const ceil3 = (n) => Math.ceil(Math.round(Number(n) * 1e6) / 1000) / 1000;
 function partOf(i) {
-  const part = round3(i?.part);
-  return part > 0 && part < 1 && Number(i.monthPrice) > 0 ? part : 0;
+  const price = round2(i?.monthPrice);
+  if (!(price > 0)) return 0;
+  const amount = round2(i.amount);
+  // Paid more than a whole month (an overpayment): never a share above 1 — a plain line of what was paid.
+  if (amount > price) return 0;
+  const part = Number(i.part) > 0 ? Math.min(1, Number(i.part)) : 1;
+  let qty = round3(part) || 0.001;
+  if (round2(price * qty) < amount) qty = ceil3(amount / price);
+  return qty;
 }
 
-// A part-month line: price = the full monthly fee, quantity = the part of the month: 30000.00 × 0.500 = 15000.
-// A discount on top (e.g. a 50% category) is counted from that line's sum, as for a whole month («Զեղչ 50.00 %»).
-// If fee × part does not come to the amount (an odd fee typed in), the price is the amount ÷ part instead.
+// A month's line: price = the full monthly fee, quantity = the share: 30000.00 × 0.500 = 15000.00.
+// A discount (e.g. a 50% category) is counted from that line's sum: «Զեղչ միավորի վրա 50.00 %» → 7500.00; when no
+// percent with 2 decimals gives the amount exactly, it goes as the amount off.
 function partDiscounted(i, part) {
   const amount = round2(i.amount);
   const price = round2(i.monthPrice);
-  const gross = ceil2(price * part);
+  const gross = round2(price * part);
   if (!(gross > amount)) return { price: gross === amount ? price : round2(amount / part) };
   const pct = round2(((gross - amount) / gross) * 100);
   if (pct > 0 && pct < 100 && ceil2(gross - (gross * pct) / 100) === amount) return { price, discount: pct, discountType: 1 };

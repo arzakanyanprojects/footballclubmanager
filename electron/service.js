@@ -2843,8 +2843,17 @@ function createService(db, { onWrite, getNotify } = {}) {
             `SELECT s.id AS sid, ${student} AS student, g.name AS group_name, s.category, s.monthly_fee, s.status, (SELECT group_concat(n.text, char(10)) FROM (SELECT text FROM student_notes WHERE student_id = s.id ORDER BY id) n) AS notes,
                     (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid') AS paid_total,
                     (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid'
-                       AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt) AS paid_in_range
+                       AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt) AS paid_in_range,
+                    -- What the contract uses, from the student's card (personal fields are blanked without «students.personal»)
+                    IFNULL(ct.number, s.contract_no) AS contract_no, ct.contract_date, ct.start_date AS contract_start, ct.end_date AS contract_end,
+                    s.birth_date, s.document_no, s.address,
+                    trim(IFNULL(s.parent_first_name, '') || ' ' || IFNULL(s.parent_last_name, '')) AS parent_full_name,
+                    s.parent_name, s.parent_phone, s.parent_email, s.parent_doc_no, s.parent_doc_issuer, s.parent_doc_date, s.parent_ssn, s.parent_address
              FROM students s LEFT JOIN groups g ON g.id = s.group_id
+             -- The student's latest contract: a signed one first, then the newest.
+             LEFT JOIN contracts ct ON ct.id = (
+               SELECT c2.id FROM contracts c2 WHERE c2.student_id = s.id
+               ORDER BY c2.status = 'signed' DESC, IFNULL(c2.contract_date, c2.created_at) DESC, c2.id DESC LIMIT 1)
              WHERE ${discounted} ${byGroup}`,
             { gid, f, tt }
           );
@@ -2906,7 +2915,9 @@ function createService(db, { onWrite, getNotify } = {}) {
               full = r.kind === 'monthly' && ['siblings', 'half', 'orphan', 'staff', 'order'].includes(r.category) && Number(r.group_fee) > 0
                 ? Math.max(studentFee(r.group_fee, r.period, r.join_date), r.amount)
                 : r.amount;
-            return { day: r.day, receipt: r.hdm_receipt, code: line.code, name: line.name, unit: line.unit, amount: r.amount, full: Math.max(full, r.amount) };
+            // ԿՀ as the ՀԴՄ prints it: 00001211.
+            const receipt = /^\d+$/.test(String(r.hdm_receipt ?? '')) ? String(r.hdm_receipt).padStart(8, '0') : r.hdm_receipt;
+            return { day: r.day, receipt, code: line.code, name: line.name, unit: line.unit, amount: r.amount, full: Math.max(full, r.amount) };
           });
         }
         case 'hdmReceipts':
