@@ -303,7 +303,7 @@ function createService(db, { onWrite, getNotify } = {}) {
   // ---------------------------------------------------------------- settings
   const SETTING_KEYS = ['club_name', 'club_address', 'club_phone', 'director_name', 'currency', 'due_day', 'billing_start', 'club_logo', 'holidays',
     'contract_prefix', 'contract_next', // the next new student's contract number: prefix + number
-    'msg_reminder', 'msg_receipt', 'msg_free', // msg_*: WhatsApp / Viber message texts
+    'msg_reminder', 'msg_receipt', 'msg_free', 'msg_termination', // msg_*: WhatsApp / Viber message texts
     'individual_prices']; // «Անհատական» package prices: { service: price }
 
   // A «Դիմում» period on a payment: both dates, the end not before the start; otherwise none.
@@ -1256,6 +1256,7 @@ function createService(db, { onWrite, getNotify } = {}) {
              parent_messenger = :parent_messenger,
              monthly_fee = :monthly_fee, join_date = :join_date, status = :status, inactive_reason = :inactive_reason, leave_date = :leave_date,
              billing_from = :billing_from, photo = :photo, medical_doc = :medical_doc,
+             unilateral = CASE WHEN :status = 'active' THEN 0 ELSE unilateral END,
              updated_at = datetime('now', 'localtime')
            WHERE id = :id`,
           row
@@ -1295,21 +1296,23 @@ function createService(db, { onWrite, getNotify } = {}) {
     // «Դադարեցում»: the student stops on `date` — becomes inactive with that leave date. Monthly fees
     // for the months after it that are still unpaid are removed (they are no longer owed); the month
     // they stop in stays as it is.
-    'students.terminate': ({ id, date, reason }, ctx) => {
+    // `unilateral`: «Միակողմանի դադարեցում», the club closes the contract on its own side.
+    'students.terminate': ({ id, date, reason, unilateral }, ctx) => {
       const s = one('SELECT id, status FROM students WHERE id = :id', { id });
       if (!s) throw new AppError('NOT_FOUND');
       const d = str(date);
       if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new AppError('DATE_REQUIRED');
+      const uni = unilateral === true || Number(unilateral) === 1 ? 1 : 0;
       run(
-        `UPDATE students SET status = 'inactive', leave_date = :d, inactive_reason = IFNULL(:reason, inactive_reason),
+        `UPDATE students SET status = 'inactive', leave_date = :d, inactive_reason = IFNULL(:reason, inactive_reason), unilateral = :uni,
            updated_at = datetime('now', 'localtime') WHERE id = :id`,
-        { id, d, reason: str(reason) }
+        { id, d, reason: str(reason), uni }
       );
       const removed = run(
         `DELETE FROM charges WHERE student_id = :id AND kind = 'monthly' AND status = 'unpaid' AND period > :month`,
         { id, month: d.slice(0, 7) }
       ).changes;
-      log(ctx, 'student.terminated', `${studentName(id)} — ${d.split('-').reverse().join('/')}`, id, { date: d, reason: str(reason), removed });
+      log(ctx, 'student.terminated', `${studentName(id)} — ${d.split('-').reverse().join('/')}`, id, { date: d, reason: str(reason), removed, ...(uni ? { unilateral: true } : {}) });
       if (s.status !== 'inactive') {
         const now = eventRow(one('SELECT * FROM students WHERE id = :id', { id }));
         emit(ctx, { type: 'student.statusChanged', studentId: id, before: { ...now, status: s.status }, after: now, feeByHand: false });
@@ -1731,7 +1734,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     'notify.messenger': ({ studentId, channel, kind }, ctx) => {
       if (!one('SELECT id FROM students WHERE id = :id', { id: studentId })) throw new AppError('NOT_FOUND');
       const ch = channel === 'viber' ? 'Viber' : 'WhatsApp';
-      const k = ['reminder', 'receipt', 'free'].includes(kind) ? kind : 'free';
+      const k = ['reminder', 'receipt', 'free', 'termination'].includes(kind) ? kind : 'free';
       log(ctx, 'message.messenger', `${studentName(studentId)} — ${ch}`, studentId, { channel: ch, kind: k });
       return true;
     },
@@ -1913,7 +1916,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         run(
           `UPDATE students SET first_name = :first_name, last_name = :last_name, parent_first_name = :parent_first_name, parent_name = :parent_name,
              birth_year = :birth_year, parent_phone = :parent_phone, coach = :coach, service = :service, monthly_fee = :monthly_fee,
-             join_date = :join_date, status = :status, leave_date = :leave_date, billing_from = :billing_from, updated_at = datetime('now', 'localtime')
+             join_date = :join_date, status = :status, leave_date = :leave_date, billing_from = :billing_from,
+             unilateral = CASE WHEN :status = 'active' THEN 0 ELSE unilateral END, updated_at = datetime('now', 'localtime')
            WHERE id = :id`,
           row
         );

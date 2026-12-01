@@ -550,6 +550,9 @@ const MIGRATIONS = [
   // v41: the part of the month a monthly payment was for (the club's closure / holidays, or chosen by hand), e.g.
   // 0.5; NULL = the whole month. The ՀԴՄ receipt prints it as the monthly fee × the part (30000.00 × 0.500).
   `ALTER TABLE charges ADD COLUMN month_part REAL;`,
+  // v42: «Միակողմանի դադարեցում» — the club closed the student's contract on its own side (e.g. not paying
+  // and not attending). 1 only while the student stays terminated.
+  `ALTER TABLE students ADD COLUMN unilateral INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).
