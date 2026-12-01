@@ -5,6 +5,50 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## Licence payments (clubs paying us)
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
+
+### What we want
+A way for clubs to pay us for their licences, connected to licence management on the admin
+platform, so a payment renews the licence.
+
+### Plan
+1. **First: invoice + bank transfer (manual).** Clubs are companies and usually pay by bank
+   transfer against an invoice (they need a tax invoice for their accounting). On the admin
+   platform: create the invoice → mark it "paid" when the money arrives → renew the licence in
+   one click. Enough for the first 5–10 clubs.
+2. **Then: online card payment.** Stripe does not serve Armenia — use an Armenian bank's online
+   card payment service (Ameriabank, Inecobank, ACBA… for ArCa / Visa / Mastercard) or
+   Idram / Telcell. A payment page on the VPS and a «Վճարել» / "Pay" button in the app. When the
+   bank confirms the payment (server-to-server confirmation, never trusting the browser), the
+   licence renews automatically and the club gets a receipt.
+3. **Later: saved card with automatic monthly / yearly charging** (most Armenian banks support it).
+
+### Pricing models to decide
+- per club per month, or per year with a discount;
+- by size: number of PCs or number of students;
+- a club's own custom changes (its own code branch, see the per-club codebase item) charged
+  separately — per change or a monthly support fee;
+- remote support included or paid extra.
+
+### Rules
+- Reminders 14, 7 and 1 days before expiry, in the app and by email / Telegram (to the club, and
+  to us on the admin platform).
+- **Grace period after expiry** (e.g. 7 days — bank transfers in Armenia can take 1–2 days)
+  before the app goes read-only.
+- **Never delete data for not paying** — read-only only, unlocked as soon as the payment is in.
+- Payment history per club on the admin platform (paid on, amount, invoice, method).
+- A payment must never renew a licence twice (same payment ID processed once) — the same
+  "no double saves" rule as in the app.
+
+### Before building — ask the accountant
+- To sell licences we need a company or a registered sole trader.
+- Which tax invoices we must issue (e-invoicing), and whether card payments need a fiscal
+  receipt on our side.
+
+---
+
 ## Admin platform on our server: see all clients at a glance
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** medium (grows with the other VPS items)
