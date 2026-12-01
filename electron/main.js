@@ -2,7 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Tray, Menu, nat
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { openDatabase } = require('./db');
+const { openDatabase, checkIntegrity } = require('./db');
+const runMarker = require('./runMarker');
 const { createService, DEFAULT_TEMPLATES } = require('./service');
 const notify = require('./notify');
 const network = require('./network');
@@ -117,9 +118,18 @@ function notifyChanged() {
   changeTimer = setTimeout(() => toPage('data-changed'), 80);
 }
 
+// A clean quit: everything stopped first, then the «running» marker goes (so a power cut leaves it behind).
+function cleanShutdown() {
+  stopBackend();
+  runMarker.clear(userDir());
+}
+
 function sendStatus() {
   toPage('connection-status', remote ? remote.isOnline() : true);
 }
+
+// After an unclean stop (power cut / crash): { unclean, at, dbCheck, lastAction }, shown once (see runMarker.js).
+let lastStop = null;
 
 function stopBackend() {
   clearInterval(backupTimer);
@@ -148,6 +158,8 @@ async function startBackend() {
     keepAccessKey();
     fs.mkdirSync(dataDir(), { recursive: true });
     db = openDatabase(dbFile());
+    // After a power cut: check the database before anything else touches it (the check is not repeated on a restore).
+    if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = checkIntegrity(db);
     backups = createBackups({ getDb: () => db, dir: backupDir() });
     service = createService(db, {
       onWrite: () => {
@@ -181,13 +193,23 @@ async function startBackend() {
       }
     }
     service.ensureMonthlyCharges();
+    if (lastStop && !lastStop.lastAction) {
+      try {
+        lastStop.lastAction = service.lastAction();
+      } catch {}
+    }
     try {
-      backups.writeDaily();
-      backups.prune();
+      // A damaged database is not copied over the good backups.
+      if (!lastStop || lastStop.dbCheck === 'ok') {
+        backups.writeDaily();
+        backups.prune();
+      }
     } catch (err) {
       console.error('[backup] failed:', err.message);
     }
     backupTimer = setInterval(() => {
+      // A damaged database (check after a power cut failed) must not be copied over the good backups.
+      if (lastStop && lastStop.dbCheck && lastStop.dbCheck !== 'ok') return;
       try {
         backups?.hourly();
         backups?.prune();
@@ -374,6 +396,7 @@ function createWindow() {
   // Windows shutting down or signing out: quit without asking.
   win.on('session-end', () => {
     quitting = true;
+    cleanShutdown();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -388,6 +411,7 @@ function appState() {
     config,
     version: app.getVersion(),
     online: remote ? remote.isOnline() : true,
+    lastStop,
     configRecovered,
     host:
       config.mode === 'host'
@@ -672,6 +696,10 @@ function registerIpc() {
   });
 
   handle('app:state', () => appState());
+  handle('app:dismissStop', () => {
+    lastStop = null;
+    return { ok: true };
+  });
 
   handle('app:setup', async (_e, opts) => {
     if (opts.mode === 'host') {
@@ -785,6 +813,7 @@ function registerIpc() {
     await startBackend();
     dataVersion++;
     notifyChanged();
+    lastStop = null; // a backup is back: the notice about the power cut is done
     return { ok: true };
   }
 
@@ -1245,14 +1274,18 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true;
   });
+  app.on('quit', cleanShutdown);
 
   app.whenReady().then(async () => {
     config = loadConfig();
     authToken = config.authToken || null;
+    // A marker left by the previous run = it did not end with a clean quit.
+    lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));
     registerIpc();
     try {
       await startBackend();
     } catch (err) {
+      if (lastStop && lastStop.dbCheck === null && config.mode === 'host') lastStop.dbCheck = `${err.message}`.slice(0, 300);
       dialog.showErrorBox('FC Manager', `Could not open the database:\n${err.message}`);
     }
     createWindow();
@@ -1282,7 +1315,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => {
-    stopBackend();
+    cleanShutdown();
     app.quit();
   });
 }

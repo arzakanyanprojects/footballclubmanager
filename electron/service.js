@@ -3107,15 +3107,30 @@ function createService(db, { onWrite, getNotify } = {}) {
   let feesChecked = null; // { period, at } of the last full check
   const feesDue = () => !feesChecked || feesChecked.period !== currentPeriod() || Date.now() - feesChecked.at > 10 * 60 * 1000;
 
+  const RPC_KEEP_MS = 24 * 60 * 60 * 1000;
+  const RPC_MAX_RESULT = 1024 * 1024; // a bigger answer is not kept (a repeat would run the write again)
+  let lastRpcPurge = 0;
+  // Forgets the answers older than a day. Returns how many were removed.
+  function purgeRpc(now = Date.now()) {
+    lastRpcPurge = now;
+    return run('DELETE FROM rpc_requests WHERE at < :cutoff', { cutoff: now - RPC_KEEP_MS }).changes;
+  }
+
   function call(method, params, ctx = {}) {
     const fn = methods[method];
     if (!fn && !method.startsWith('locks.')) return { ok: false, error: 'UNKNOWN_METHOD' };
     const write = !READ_ONLY.test(method);
+    // Request id from a LAN client (electron/network.js): a write is done once, a repeat gets the saved answer.
+    const rid = write && !method.startsWith('auth.') && typeof ctx.rid === 'string' && ctx.rid.length > 0 && ctx.rid.length <= 80 ? ctx.rid : null;
     try {
       const pc = ctx.pc || ctx.user || null;
       const gate = auth.check(method, write, ctx, params || {});
       if (gate.error) return { ok: false, error: gate.error };
       ctx = gate.ctx;
+      if (rid) {
+        const done = one('SELECT result FROM rpc_requests WHERE rid = :rid', { rid });
+        if (done) return { ok: true, result: JSON.parse(done.result) };
+      }
       const limited = ctx.account && !ctx.account.is_admin && ctx.account.groups;
       scopeNow = limited ? new Set(ctx.account.groups.map(Number)) : null;
       if (!method.startsWith('locks.') && !inScope(method, params || {})) return { ok: false, error: 'OUT_OF_SCOPE' };
@@ -3156,6 +3171,14 @@ function createService(db, { onWrite, getNotify } = {}) {
       pendingEvents = [];
       try {
         result = fn(params || {}, ctx);
+        // The answer is saved in the same transaction as the write: both happen, or neither.
+        if (rid) {
+          const text = JSON.stringify(result === undefined ? null : result);
+          if (text.length <= RPC_MAX_RESULT) {
+            if (Date.now() - lastRpcPurge > 60 * 60 * 1000) purgeRpc();
+            run('INSERT OR REPLACE INTO rpc_requests (rid, result, at) VALUES (:rid, :text, :at)', { rid, text, at: Date.now() });
+          }
+        }
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -3241,9 +3264,17 @@ function createService(db, { onWrite, getNotify } = {}) {
     }
   }
   recalcOldAbsences();
+  purgeRpc();
+
+  // The newest entry of the activity log: what was the last thing saved (shown after a power cut).
+  function lastAction() {
+    const r = one('SELECT at, user, action, details FROM activity_log ORDER BY id DESC LIMIT 1');
+    if (!r) return null;
+    return { at: r.at, user: r.user || null, action: r.action, label: LABELS.actions[r.action] || r.action, details: r.details || null };
+  }
 
   return {
-    call, ensureMonthlyCharges, settings, outbox,
+    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc,
     // For the per-minute timer on the main computer (electron/notify.js): scheduled rules.
     automations: {
       tick: (now) => {

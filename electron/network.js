@@ -3,10 +3,13 @@
 const http = require('http');
 const dgram = require('dgram');
 const os = require('os');
+const { randomUUID } = require('crypto');
 
 const DISCOVERY_PORT = 47801;
 const DISCOVERY_PING = 'FCMANAGER_DISCOVER';
 const MAX_BODY = 20 * 1024 * 1024;
+const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs)$/; // same as service.js
+const RETRY_DELAYS = [1000, 3000, 6000, 10000]; // ms between the repeats of a call that could not reach the host (~20 s)
 
 function localAddresses() {
   const out = [];
@@ -54,7 +57,7 @@ function startHost({ service, port, getKey, getVersion, getInfo }) {
         return send(400, { ok: false, error: 'BAD_REQUEST' });
       }
       const user = msg.user ? `${msg.user}` : `${req.socket.remoteAddress}`;
-      send(200, service.call(msg.method, msg.params, { user, pc: user, owner: msg.owner ? `${msg.owner}` : `${req.socket.remoteAddress}`, token: msg.token || null }));
+      send(200, service.call(msg.method, msg.params, { user, pc: user, owner: msg.owner ? `${msg.owner}` : `${req.socket.remoteAddress}`, token: msg.token || null, rid: typeof msg.rid === 'string' ? msg.rid : null }));
     });
   });
 
@@ -109,7 +112,7 @@ function discoverHosts(timeoutMs = 1500) {
 }
 
 // Client side: forwards calls to the host and watches it for changes made by other PCs.
-function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, owner }) {
+function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, owner, retryDelays = RETRY_DELAYS }) {
   const base = `http://${host}:${port}`;
   let online = null;
   let lastVersion = null;
@@ -133,14 +136,22 @@ function createRemote({ host, port, key, getUser, getToken, onChange, onStatus, 
     return body;
   }
 
+  // A call that fails on the network (not a normal error answer) is repeated with the SAME request id: the host
+  // may have done it and lost only the reply, and then answers from its saved result instead of doing it twice.
   async function call(method, params) {
-    try {
-      const r = await request('/rpc', { method: 'POST', body: JSON.stringify({ method, params, user: getUser(), owner, token: getToken?.() || null }) });
-      setOnline(true);
-      return r;
-    } catch {
-      setOnline(false);
-      return { ok: false, error: 'HOST_UNREACHABLE' };
+    const body = JSON.stringify({ method, params, user: getUser(), owner, token: getToken?.() || null, rid: randomUUID() });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Repeats wait less: the whole try stays well under a minute when the main computer is off.
+        const r = await request('/rpc', { method: 'POST', body, timeout: attempt ? 5000 : 15000 });
+        setOnline(true);
+        return r;
+      } catch {
+        setOnline(false);
+        // Reads need no repeat (nothing to duplicate); the screen simply asks again.
+        if (READ_ONLY.test(method) || attempt >= retryDelays.length || stopped) return { ok: false, error: 'HOST_UNREACHABLE' };
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      }
     }
   }
 

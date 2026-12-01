@@ -374,8 +374,12 @@ export function BrandLogo({ size = 36, logo }) {
 export function useAction() {
   const t = useT();
   const toast = useToast();
+  // One action at a time per screen: a second click while a save is still on its way is ignored (no double save).
+  const busy = useRef(false);
   return useCallback(
     async (fn, successText) => {
+      if (busy.current) return false;
+      busy.current = true;
       try {
         const r = await fn();
         if (successText) toast.success(successText);
@@ -387,6 +391,8 @@ export function useAction() {
         const msg = t(key, err?.detail && typeof err.detail === 'object' ? err.detail : undefined);
         toast.error(msg === key ? err?.detail || err?.message || t('error.INTERNAL') : err?.showDetail && err?.detail ? `${msg} ${err.detail}` : msg);
         return false;
+      } finally {
+        busy.current = false;
       }
     },
     [t, toast]

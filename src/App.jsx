@@ -33,6 +33,7 @@ import { LocksProvider } from './components/Locks';
 import { MessengerProvider } from './components/Messenger';
 import { StudentFormHost } from './components/StudentFormHost';
 import { UpdateBanner } from './components/Updates';
+import { StopNotice } from './components/StopNotice';
 import { AutomationToasts } from './components/Automations';
 import { AuthGate, useAuth } from './components/Auth';
 
@@ -155,6 +156,7 @@ function SignedIn({ appState, setAppState, route, nav, online }) {
         <LocksProvider>
           <MessengerProvider>
             <StudentFormHost>
+              <StopNotice appState={appState} setAppState={setAppState} nav={nav} />
               <Layout route={shown} nav={nav} navItems={allowed} appState={appState} online={online}>
                 <Page route={shown} nav={nav} appState={appState} setAppState={setAppState} />
               </Layout>

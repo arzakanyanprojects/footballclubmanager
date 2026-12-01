@@ -9,6 +9,7 @@ const on = (channel) => (cb) => {
 contextBridge.exposeInMainWorld('fc', {
   rpc: (method, params) => ipcRenderer.invoke('rpc', method, params),
   state: () => ipcRenderer.invoke('app:state'),
+  dismissStop: () => ipcRenderer.invoke('app:dismissStop'),
   setup: (opts) => ipcRenderer.invoke('app:setup', opts),
   resetMode: () => ipcRenderer.invoke('app:resetMode'),
   updateLocal: (patch) => ipcRenderer.invoke('app:updateLocal', patch),
