@@ -23,6 +23,9 @@ const INSTANCE_ID = crypto.randomBytes(8).toString('hex');
 const { createGDrive } = require('./gdrive');
 const { createBackups, copyReplace, cloudDailyToDelete, cloudDailyName, CLOUD_DAILY_RE } = require('./backups');
 const { createConfigStore } = require('./configStore');
+const { createTelemetry } = require('./telemetry/runtime');
+const { createDbQueue, createFileQueue } = require('./telemetry/queue');
+const { fetchJoinSecret } = require('./telemetry/hostSecret');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
 if (process.env.FC_USER_DATA) app.setPath('userData', process.env.FC_USER_DATA);
@@ -48,7 +51,13 @@ let cloudTimer = null;
 let cloudFirstTimer = null;
 let backups = null; // power-safe backups (host only)
 let notifier = null;
-const notifyCfg = () => notify.merge(notify.DEFAULTS, config.notify);
+let hostClubName = ''; // client: the club name the main computer reported (monitoring only)
+let startInfo = { startedAt: Date.now(), lastStop: null }; // for the monitoring status (kept even when the notice is dismissed)
+// Error reporting to the monitoring server (off while the server address is empty). Fully isolated: see telemetry/runtime.js.
+const telemetry = createTelemetry({ appVersion: app.getVersion(), dev: !app.isPackaged, getConfig: () => config, saveConfig: () => saveConfig() });
+const logger = telemetry.logger;
+telemetry.installCrashHooks(process); // observers only: Electron's own error dialog is unchanged
+const notifyCfg =() => notify.merge(notify.DEFAULTS, config.notify);
 
 // ------------------------------------------------------------------ per-PC config
 const userDir = () => app.getPath('userData');
@@ -81,7 +90,7 @@ function configDefaults() {
 function loadConfig() {
   const { config: cfg, recovered } = configStore().load();
   if (recovered.length) {
-    console.warn('[config] recovered after a broken config.json:', recovered.join(', '));
+    logger.warn('config', 'recovered after a broken config.json', recovered.join(', '));
     configRecovered = recovered;
   }
   return cfg;
@@ -143,6 +152,9 @@ let dbDamaged = false;
 let verifyNext = false; // check the database again at the next start (after a restore)
 
 function stopBackend() {
+  try {
+    telemetry.stop(); // flushes the queue (before the database closes) and stops the sender; never blocks
+  } catch {}
   clearInterval(backupTimer);
   clearInterval(cloudTimer);
   clearTimeout(cloudFirstTimer);
@@ -206,7 +218,7 @@ async function startBackend() {
         });
         saveConfig();
       } catch (err) {
-        console.error('[automations] moving the notify automations failed:', err.message);
+        logger.error('automations', 'moving the notify automations failed', err);
       }
     }
     service.ensureMonthlyCharges();
@@ -222,7 +234,7 @@ async function startBackend() {
         backups.prune();
       }
     } catch (err) {
-      console.error('[backup] failed:', err.message);
+      logger.error('backup', 'failed', err);
     }
     backupTimer = setInterval(() => {
       if (dbDamaged) return;
@@ -230,7 +242,7 @@ async function startBackend() {
         backups?.hourly();
         backups?.prune();
       } catch (err) {
-        console.error('[backup] hourly failed:', err.message);
+        logger.error('backup', 'hourly failed', err);
       }
     }, 60 * 60 * 1000);
     cloudTimer = setInterval(() => cloudSync(), CLOUD_EVERY_MS);
@@ -242,13 +254,18 @@ async function startBackend() {
         getKey: () => config.accessKey,
         getVersion: () => dataVersion,
         getInfo: () => ({ club: service.settings().club_name, host: require('os').hostname(), hostId: config.hostId }),
+        onClientSeen: (c) => telemetry.clientSeen(c), // monitoring only
+        getJoinSecret: () => telemetry.joinSecret(),
       });
     } catch (err) {
-      console.error('[host] could not start LAN server:', err.message);
+      logger.error('host', 'could not start LAN server', err);
       host = null;
     }
+    startTelemetry('host');
   } else if (config.mode === 'client') {
     remote = network.createRemote({
+      pcId: config.pcId,
+      appVersion: app.getVersion(),
       owner: INSTANCE_ID,
       host: config.hostAddress,
       port: config.hostPort,
@@ -260,6 +277,7 @@ async function startBackend() {
       identity: () => ({ hostId: config.hostId || '', hostname: config.hostName || '' }),
       // First good connection: remember who the main computer is (only when nothing is remembered yet).
       onIdentity: (info) => {
+        if (typeof info?.club === 'string') hostClubName = info.club.slice(0, 200); // monitoring only
         if (config.hostId || !info?.hostId) return;
         if (config.hostName && info.host && String(info.host).toLowerCase() !== String(config.hostName).toLowerCase()) return;
         config.hostId = info.hostId;
@@ -275,7 +293,38 @@ async function startBackend() {
         toPage('host-moved', { hostAddress: address, hostPort: port });
       },
     });
+    startTelemetry('client');
   }
+}
+
+// Error reporting for the monitoring server. Nothing here may delay or break the backend: every step is guarded, the
+// sender itself starts 10+ seconds later, and with no server address nothing is built at all (telemetry/runtime.js).
+function startTelemetry(role) {
+  try {
+    const os = require('os');
+    telemetry.start({
+      role,
+      // The club database holds the queue on the main computer (unless it is flagged damaged: then not a single extra
+      // write goes into it); the other PCs keep a power-safe JSON file.
+      makeQueue: () => {
+        if (role === 'host' && db && !dbDamaged) return createDbQueue(db);
+        fs.mkdirSync(dataDir(), { recursive: true });
+        return createFileQueue(path.join(dataDir(), 'telemetry-queue.json'), { debounceMs: 1000 });
+      },
+      identityExtra: () => {
+        let clubName = hostClubName;
+        if (role === 'host') {
+          try {
+            clubName = service?.settings().club_name || '';
+          } catch {}
+        }
+        return { clubHostId: config.hostId || '', clubName, pcName: os.hostname() };
+      },
+      runInfo: () => startInfo,
+      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null }),
+      getJoinSecretFromHost: () => fetchJoinSecret({ host: config.hostAddress, port: config.hostPort, key: config.accessKey }),
+    });
+  } catch {}
 }
 
 // ------------------------------------------------------------------ backups (host only)
@@ -317,12 +366,12 @@ function cloudCopy(file) {
         } catch {}
       }
     } catch (err) {
-      console.error('[backup] OneDrive daily copy failed:', err.message);
+      logger.error('backup', 'OneDrive daily copy failed', err);
     }
     config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: CLOUD_NAME, lastError: null };
     backups?.recordCloud(true); // for the monitoring status
   } catch (err) {
-    console.error('[backup] OneDrive copy failed:', err.message);
+    logger.error('backup', 'OneDrive copy failed', err);
     backups?.recordCloud(false, err);
     config.cloud = { ...c, lastError: err.code === 'NO_ONEDRIVE' ? 'NO_ONEDRIVE' : err.message };
   }
@@ -371,7 +420,7 @@ function cloudSync({ only = null } = {}) {
       }
     }
   } catch (err) {
-    console.error('[backup] cloud copy failed:', err.message);
+    logger.error('backup', 'cloud copy failed', err);
   }
 }
 // ------------------------------------------------------------------ Google Drive copy of backups
@@ -623,6 +672,7 @@ function registerIpc() {
     'app:resetMode': () => allowed('settings.network', { offline: true }),
     'app:updateLocal': (patch) => (patch && (patch.hdm || patch.thermal) ? allowed('settings.hdm') : true),
     'host:newKey': () => allowed('settings.network'),
+    'diagnostics:set': () => allowed('settings.network'),
     // A client must be able to diagnose a main computer that is off (permissions can't be read then).
     'net:firewallCheck': () => allowed('settings.network', { offline: config.mode === 'client' }),
     'net:firewallFix': () => allowed('settings.network'),
@@ -669,7 +719,7 @@ function registerIpc() {
     const st = await currentAccess();
     // Permissions unknown (main computer not reachable, or not set up): no secrets.
     const may = (p) => !!st && (!st.required || (!!st.user && (st.user.is_admin || (st.user.perms || []).includes(p))));
-    const { authToken: _t, notify: _n, gdrive: _g, ...cfg } = s.config || {};
+    const { authToken: _t, notify: _n, gdrive: _g, telemetry: _m, ...cfg } = s.config || {};
     if (!may('settings.hdm') && cfg.hdm) {
       const { hdmPassword: _h, password: _p, ...hdmRest } = cfg.hdm;
       cfg.hdm = hdmRest;
@@ -783,7 +833,7 @@ function registerIpc() {
     try {
       configStore().retireKey();
     } catch (err) {
-      console.error('[config] retiring the host key failed:', err.message);
+      logger.error('config', 'retiring the host key failed', err);
     }
   }
   handle('app:dismissStop', () => {
@@ -797,7 +847,7 @@ function registerIpc() {
       try {
         configStore().restoreRetiredKey();
       } catch (err) {
-        console.error('[config] restoring the retired host key failed:', err.message);
+        logger.error('config', 'restoring the retired host key failed', err);
       }
       config.mode = 'host';
       config.port = Number(opts.port) || DEFAULT_PORT;
@@ -847,6 +897,11 @@ function registerIpc() {
     saveConfig();
     return appState();
   });
+
+  // Diagnostics (Settings): on/off and the state of the reporting. Reports about the page's own errors arrive as «telemetry:uiError».
+  handle('diagnostics:get', () => telemetry.diagnosticsGet());
+  handle('diagnostics:set', (_e, opts) => telemetry.diagnosticsSet(opts));
+  ipcMain.on('telemetry:uiError', (_e, p) => telemetry.uiError(p));
 
   handle('host:newKey', () => {
     config.accessKey = newAccessKey();
@@ -945,7 +1000,7 @@ function registerIpc() {
       try {
         createBackup('before-restore', { prune: false });
       } catch (err) {
-        console.error('[restore] snapshot before restore failed, copying the live files:', err.message);
+        logger.error('restore', 'snapshot before restore failed, copying the live files', err);
         raw = true;
       }
       try {
@@ -956,7 +1011,7 @@ function registerIpc() {
             try {
               if (fs.existsSync(dbFile() + suffix)) copyReplace(dbFile() + suffix, base + suffix);
             } catch (err) {
-              console.error('[restore] raw copy of', suffix || 'database', 'failed:', err.message);
+              logger.error('restore', 'raw copy failed', err);
             }
           }
         }
@@ -967,13 +1022,13 @@ function registerIpc() {
         verifyNext = true;
         lastStop = null;
       } catch (err) {
-        console.error('[restore] failed:', err.message);
+        logger.error('restore', 'failed', err);
         result = { ok: false, error: err.message };
       } finally {
         try {
           await startBackend();
         } catch (err) {
-          console.error('[restore] could not start again:', err.message);
+          logger.error('restore', 'could not start again', err);
           if (result.ok) result = { ok: false, error: err.message };
         }
       }
@@ -1445,7 +1500,13 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
   app.on('before-quit', () => {
     quitting = true;
+    try {
+      telemetry.flush(); // queued error reports reach the disk (one small write; the sender is stopped in cleanShutdown)
+    } catch {}
   });
+  // Crashed window / helper processes: reported by their reason text only.
+  app.on('render-process-gone', (_e, _wc, details) => logger.error('ui', 'Renderer process gone', details?.reason));
+  app.on('child-process-gone', (_e, details) => logger.error('ui', 'Child process gone', `${details?.type}: ${details?.reason}`));
   app.on('quit', cleanShutdown);
 
   app.whenReady().then(async () => {
@@ -1454,6 +1515,8 @@ if (!app.requestSingleInstanceLock()) {
     authToken = config.authToken || null;
     // A marker left by the previous run = it did not end with a clean quit.
     lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));
+    startInfo = { startedAt: Date.now(), lastStop: lastStop ? { unclean: !!lastStop.unclean, at: lastStop.at } : null };
+    telemetry.ensureIdentity(); // pcId + monitoring secrets, made once and saved power-safely (never throws)
     registerIpc();
     try {
       await startBackend();
