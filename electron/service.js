@@ -1036,8 +1036,9 @@ function createService(db, { onWrite, getNotify } = {}) {
     },
 
     // ---------------------------------------------------------------- groups
-    // days_total / days_filled: this month's training days, and how many of them have saved attendance.
-    'groups.list': () =>
+    // days_total / days_filled: the month's training days (this month unless `month` is given), and how many
+    // of them have saved attendance.
+    'groups.list': (p) =>
       all(
         `SELECT g.*,
                 (SELECT COUNT(*) FROM students s WHERE s.group_id = g.id AND s.status = 'active') AS student_count,
@@ -1046,7 +1047,7 @@ function createService(db, { onWrite, getNotify } = {}) {
                    AND EXISTS (SELECT 1 FROM attendance a JOIN students s ON s.id = a.student_id
                                WHERE s.group_id = g.id AND a.date = td.date)) AS days_filled
          FROM groups g WHERE in_scope(g.id)`,
-        { period: currentPeriod() }
+        { period: /^\d{4}-\d{2}$/.test(p?.month || '') ? p.month : currentPeriod() }
       ).sort((a, b) => a.archived - b.archived || a.name.localeCompare(b.name, 'hy', { numeric: true, sensitivity: 'base' })),
 
     'groups.save': (p, ctx) => {

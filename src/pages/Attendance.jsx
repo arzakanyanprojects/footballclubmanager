@@ -25,12 +25,19 @@ function SubmittedBadge({ filled, total }) {
 
 // The groups page's search and filters, kept while going into a group's sheet and back.
 let cardFilters = { q: '', status: 'all', coach: '', year: '' };
+// The month shown on the groups page and in a group's sheet, kept while going between them.
+let shownMonth = null;
+function useShownMonth() {
+  const [month, setMonth] = useState(() => shownMonth || currentPeriod());
+  return [month, (m) => setMonth((shownMonth = m))];
+}
 const isSubmitted = (g) => g.days_total > 0 && g.days_filled >= g.days_total;
 const groupYear = (g) => (String(g.name || '').match(/(19|20)\d{2}/) || [''])[0];
 
 function GroupCards({ nav }) {
   const t = useT();
-  const { data, loading } = useRpc('groups.list');
+  const [month, setMonth] = useShownMonth();
+  const { data, loading } = useRpc('groups.list', { month });
   const groups = (data || []).filter((g) => !g.archived);
   const locks = useLocks();
   const [flt, setFlt] = useState(cardFilters);
@@ -48,18 +55,17 @@ function GroupCards({ nav }) {
   const doneCount = base.filter(isSubmitted).length;
   const filtered = !!(q || flt.coach || flt.year || flt.status !== 'all');
 
-  // Set up this month's training days for every group, so each card can show its count.
+  // Set up the shown month's training days for every group, so each card can show its count.
   const ids = groups.map((g) => g.id).join(',');
   useEffect(() => {
-    const month = currentPeriod();
     for (const g of groups) if (!g.days_total) rpc('training.ensure', { groupId: g.id, month }).catch(() => {});
-  }, [ids]);
+  }, [ids, month]);
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{t('nav.attendance')}</h1>
-          <div className="sub">{t('sheet.subtitle', { month: monthName(t, currentPeriod()) })}</div>
+          <div className="sub">{t('sheet.subtitle', { month: monthName(t, month) })}</div>
         </div>
       </div>
       {loading && !data ? (
@@ -101,12 +107,25 @@ function GroupCards({ nav }) {
               ))}
             </select>
           )}
-          <PrintAllButton groups={shown} />
+          <PrintAllButton groups={shown} month={month} />
           {filtered && (
             <Button variant="ghost" icon={FilterX} onClick={() => setFlt((cardFilters = { q: '', status: 'all', coach: '', year: '' }))}>
               {t('sheet.clearFilters')}
             </Button>
           )}
+          <div style={{ flex: 1 }} />
+          {month !== currentPeriod() && (
+            <Button variant="ghost" onClick={() => setMonth(currentPeriod())}>
+              {t('sheet.thisMonth')}
+            </Button>
+          )}
+          <div className="row nowrap" style={{ gap: 10 }}>
+            <Button icon={ChevronLeft} onClick={() => setMonth(addMonths(month, -1))} />
+            <div className="strong" style={{ minWidth: 150, textAlign: 'center', fontSize: 15 }}>
+              {monthName(t, month)}
+            </div>
+            <Button icon={ChevronRight} onClick={() => setMonth(addMonths(month, 1))} />
+          </div>
         </div>
         {!shown.length && (
           <div className="card">
@@ -124,7 +143,7 @@ function GroupCards({ nav }) {
               <div className="row">
                 <h3 className="grow">
                   {g.name}
-                  <EditingMark holder={locks[`attendance:${g.id}:${currentPeriod()}`]} />
+                  <EditingMark holder={locks[`attendance:${g.id}:${month}`]} />
                 </h3>
                 <SubmittedBadge filled={g.days_filled} total={g.days_total} />
               </div>
@@ -159,7 +178,7 @@ function GroupSheet({ groupId, nav }) {
   const t = useT();
   const act = useAction();
   const confirm = useConfirm();
-  const [month, setMonth] = useState(currentPeriod());
+  const [month, setMonth] = useShownMonth();
   const [readyMonth, setReadyMonth] = useState(null);
   const [draft, setDraft] = useState({}); // "studentId|date" -> 'present' | 'absent', changed but not saved yet
   const [menu, setMenu] = useState(null); // { day?, add?, x, y }
@@ -534,7 +553,7 @@ function parentText(s) {
 
 // «Տպել բոլորը»: pick groups (all shown ones are ticked), then one PDF with a page per group opens ready to
 // print — championship groups with 4 empty columns, the others with 3. Groups without students are left out.
-function PrintAllButton({ groups }) {
+function PrintAllButton({ groups, month }) {
   const t = useT();
   const canPrint = useCan('attendance.printAll'); // its own tick (Settings → Users)
   const [open, setOpen] = useState(false);
@@ -544,12 +563,12 @@ function PrintAllButton({ groups }) {
       <Button icon={Printer} onClick={() => setOpen(true)}>
         {t('sheet.printAll')}
       </Button>
-      {open && <PrintAllModal groups={groups} onClose={() => setOpen(false)} />}
+      {open && <PrintAllModal groups={groups} month={month} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function PrintAllModal({ groups, onClose }) {
+function PrintAllModal({ groups, month, onClose }) {
   const t = useT();
   const act = useAction();
   const club = useClub();
@@ -564,7 +583,6 @@ function PrintAllModal({ groups, onClose }) {
     });
   const print = async () => {
     setBusy(true);
-    const month = currentPeriod();
     const ok = await act(async () => {
       const pages = [];
       for (const g of groups.filter((x) => picked.has(x.id))) {
