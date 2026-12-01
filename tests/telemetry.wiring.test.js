@@ -360,3 +360,114 @@ test('fetchJoinSecret: a host that hangs is given up on after its own short time
     assert.ok(Date.now() - t0 < 2000);
   } finally { for (const c of sockets) c.destroy(); s.close(); }
 });
+
+// ---------------------------------------------------------------- fresh identity on role / club change (AR13)
+function registered(role, club) {
+  return { pcId: 'old-pc', telemetry: { enabled: true, token: 'tok', joinSecret: 'js', installSecret: 'old-secret'.padEnd(40, 'x'), role, clubHostId: club } };
+}
+
+test('role change host -> client: new pcId + installSecret, token null, saved BEFORE the sender is created', () => {
+  const order = [];
+  const config = registered('host', 'club-1');
+  const { t, ctx, queue } = make({
+    config,
+    deps: { saveConfig: () => order.push('save'), createSender: (d) => { order.push('sender'); return fakeSender([])(d); } },
+    ctx: { role: 'client' },
+  });
+  queue.rows.push(['old']);
+  assert.strictEqual(t.start(ctx), true);
+  assert.notStrictEqual(config.pcId, 'old-pc');
+  assert.notStrictEqual(config.telemetry.installSecret, registered().telemetry.installSecret);
+  assert.strictEqual(config.telemetry.token, null);
+  assert.strictEqual(config.telemetry.joinSecret, null);
+  assert.strictEqual(config.telemetry.role, 'client');
+  assert.ok(order.indexOf('save') < order.indexOf('sender'));
+  assert.deepStrictEqual(queue.rows, [], 'old identity queue dropped');
+});
+
+test('club (hostId) change: new identity; unchanged role and club keep it', () => {
+  const moved = registered('client', 'club-OLD');
+  const a = make({ config: moved, ctx: { role: 'client' } });
+  a.t.start(a.ctx);
+  assert.notStrictEqual(moved.pcId, 'old-pc');
+  assert.strictEqual(moved.telemetry.token, null);
+  assert.strictEqual(moved.telemetry.clubHostId, 'club-1');
+
+  const same = registered('host', 'club-1');
+  const b = make({ config: same });
+  b.t.start(b.ctx);
+  assert.strictEqual(same.pcId, 'old-pc');
+  assert.strictEqual(same.telemetry.token, 'tok');
+});
+
+test('no rotation while the club id is still unknown (client before first contact)', () => {
+  const cfg = registered('client', 'club-1');
+  const { t, ctx } = make({ config: cfg, ctx: { role: 'client', identityExtra: () => ({ clubHostId: '', clubName: '', pcName: 'P' }) } });
+  t.start(ctx);
+  assert.strictEqual(cfg.pcId, 'old-pc');
+});
+
+test('rotation whose save fails: nothing changes and the sender does not start', () => {
+  const cfg = registered('host', 'club-1');
+  let n = 0;
+  const { t, ctx, tm } = make({ config: cfg, deps: { saveConfig: () => { n++; throw new Error('disk'); } }, ctx: { role: 'client' } });
+  assert.strictEqual(t.start(ctx), false);
+  assert.strictEqual(cfg.pcId, 'old-pc');
+  assert.strictEqual(cfg.telemetry.token, 'tok');
+  assert.strictEqual(tm.list.length, 0);
+});
+
+test('a saved token records the role and club it was issued for', () => {
+  const { t, ctx, config } = make();
+  t.start(ctx);
+  fakeSender.last.deps.saveIdentity({ token: 'TOK' });
+  assert.strictEqual(config.telemetry.role, 'host');
+  assert.strictEqual(config.telemetry.clubHostId, 'club-1');
+});
+
+test('start removes the leftover queue of the other kind', () => {
+  let cleared = 0;
+  const { t, ctx } = make({ ctx: { clearOtherQueue: () => { cleared++; } } });
+  t.start(ctx);
+  assert.strictEqual(cleared, 1);
+  const bad = make({ ctx: { clearOtherQueue: () => { throw new Error('x'); } } });
+  assert.strictEqual(bad.t.start(bad.ctx), true);
+});
+
+test('stop calls sender.stop synchronously (before the database is closed)', () => {
+  let called = false;
+  const { t, ctx } = make({ senderOver: { stop: () => { called = true; return new Promise(() => {}); } } });
+  t.start(ctx);
+  t.stop();
+  assert.strictEqual(called, true);
+});
+
+test('page errors keep distinct fixed messages per kind', () => {
+  const rows = [];
+  const { t, ctx } = make({ ctx: { makeQueue: () => ({ ...fakeQueue(), push: (...a) => rows.push(a) }) } });
+  t.start(ctx);
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    for (const kind of ['render', 'window', 'rejection', 'weird', undefined]) t.uiError({ kind, message: 'm', stack: '' });
+  } finally {
+    console.error = orig;
+  }
+  assert.deepStrictEqual(rows.map((r) => r[1].message), ['React render error', 'Window error', 'Unhandled rejection in window']);
+  // 'weird' and undefined fall back to the render message and are grouped (deduplicated) with the first one
+});
+
+test('createRemote reads pcId per call when given a function (and still takes a plain string)', async () => {
+  const { createRemote } = require('../electron/network');
+  const seen = [];
+  const s = await hostServer((req, res) => { seen.push(req.headers['x-fc-pc']); res.setHeader('content-type', 'application/json'); res.end('{"ok":true,"version":1}'); });
+  let id = 'pc-A';
+  const mk = (pcId) => createRemote({ host: '127.0.0.1', port: s.address().port, key: 'K', pcId, pollMs: 60000, getUser: () => '', getToken: () => null });
+  const r1 = mk(() => id);
+  const r2 = mk('plain');
+  try {
+    await r1.call('x', {}); id = 'pc-B'; await r1.call('x', {});
+    await r2.call('x', {});
+  } finally { r1.stop(); r2.stop(); s.close(); }
+  assert.ok(seen.includes('pc-A') && seen.includes('pc-B') && seen.includes('plain'), JSON.stringify(seen));
+});

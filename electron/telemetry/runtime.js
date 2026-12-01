@@ -5,6 +5,8 @@ const defaults = require('./config');
 const identity = require('./identity');
 
 const cut = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+// Fixed message per kind of page error (the logger groups by area + message, so kinds must not share one).
+const UI_MESSAGES = { render: 'React render error', window: 'Window error', rejection: 'Unhandled rejection in window' };
 
 // Crash hooks that keep Electron's behaviour: 'uncaughtExceptionMonitor' only observes (a normal listener would
 // replace Electron's error dialog); a rejection listener only replaces Node's warning print (Electron runs in
@@ -94,6 +96,12 @@ function createTelemetry(deps = {}) {
       if (patch.pcId !== undefined) c.pcId = patch.pcId;
       const t = { ...(c.telemetry || {}) };
       for (const k of ['installSecret', 'token', 'joinSecret']) if (patch[k] !== undefined) t[k] = patch[k];
+      // Which role / club this token was issued for (a change later means a NEW identity, see rotateIfChanged).
+      if (typeof patch.token === 'string' && patch.token && ctx) {
+        t.role = ctx.role;
+        const club = ctx.identityExtra().clubHostId;
+        if (club) t.clubHostId = club;
+      }
       c.telemetry = t;
       saveConfig();
     } catch (err) {
@@ -134,10 +142,35 @@ function createTelemetry(deps = {}) {
     });
   }
 
+  // A PC that registered as a host must not later register as a client (or for another club) under the same id:
+  // the server refuses a role change. So it becomes a NEW PC: new pcId + installSecret, no token, saved BEFORE the sender.
+  function rotateIfChanged() {
+    const c = cfg();
+    const t = c && c.telemetry;
+    if (!t) return true;
+    const club = ctx.identityExtra().clubHostId || '';
+    const changed = (t.role && t.role !== ctx.role) || (t.clubHostId && club && t.clubHostId !== club);
+    if (!changed) return true;
+    const before = { pcId: c.pcId, telemetry: c.telemetry };
+    try {
+      const g = identity.ensureIdentity({}, gen);
+      c.pcId = g.pcId;
+      c.telemetry = { ...t, installSecret: g.telemetry.installSecret, token: null, joinSecret: null, role: ctx.role, clubHostId: club || null };
+      saveConfig();
+    } catch {
+      c.pcId = before.pcId;
+      c.telemetry = before.telemetry;
+      return false;
+    }
+    try { ctx.queue.clear(); } catch {} // rows of the other identity
+    return true;
+  }
+
   // Creates the sender (once) and schedules its start; the first tick comes later still (sender's own delay).
   function launch() {
     if (!ctx || sender || !urlOn || !diagnosticsOn()) return false;
     if (!ensureIdentity()) return false;
+    if (!rotateIfChanged()) return false;
     sender = buildSender();
     const s = sender;
     startTimer = setTimer(() => {
@@ -171,6 +204,7 @@ function createTelemetry(deps = {}) {
         stopSync();
         if (!urlOn || !opts || typeof opts.makeQueue !== 'function') return false;
         ctx = { ...opts, queue: opts.makeQueue() };
+        try { if (typeof opts.clearOtherQueue === 'function') opts.clearOtherQueue(); } catch {}
         if (!diagnosticsOn()) {
           try { ctx.queue.clear(); } catch {} // switched off earlier but a power cut came before the queue was emptied
           return false;
@@ -239,7 +273,7 @@ function createTelemetry(deps = {}) {
     uiError(p) {
       try {
         const o = p && typeof p === 'object' ? p : {};
-        logger.error('ui', 'React render error', { name: 'RenderError', message: cut(o.message, 300), stack: cut(o.stack, 4000) });
+        logger.error('ui', UI_MESSAGES[o.kind] || UI_MESSAGES.render, { name: 'RenderError', message: cut(o.message, 300), stack: cut(o.stack, 4000) });
       } catch {}
     },
   };
@@ -254,7 +288,9 @@ function createTelemetry(deps = {}) {
       sender = null;
       ctx = null;
       if (s) {
-        const stopped = Promise.resolve().then(() => s.stop()).catch(() => {});
+        let p;
+        try { p = s.stop(); } catch {} // called now (before the database closes), only its promise is waited for
+        const stopped = Promise.resolve(p).catch(() => {});
         done = Promise.race([
           stopped,
           new Promise((resolve) => { const t = setTimer(resolve, stopBudgetMs); if (t && t.unref) t.unref(); }),

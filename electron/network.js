@@ -216,8 +216,9 @@ function createRemote({
 }) {
   // Tells the host which PC calls (monitoring). Only when pcId is given; the name is percent-encoded (Latin-1 headers).
   const idHeaders = () => {
-    if (!pcId) return {};
-    const h = { 'x-fc-pc': String(pcId) };
+    const id = typeof pcId === 'function' ? pcId() : pcId; // a function: read per call (a new id after a change is used at once)
+    if (!id) return {};
+    const h = { 'x-fc-pc': String(id) };
     try {
       h['x-fc-pc-name'] = encodeURIComponent(os.hostname());
     } catch {}

@@ -264,7 +264,7 @@ async function startBackend() {
     startTelemetry('host');
   } else if (config.mode === 'client') {
     remote = network.createRemote({
-      pcId: config.pcId,
+      pcId: () => config.pcId,
       appVersion: app.getVersion(),
       owner: INSTANCE_ID,
       host: config.hostAddress,
@@ -310,6 +310,12 @@ function startTelemetry(role) {
         if (role === 'host' && db && !dbDamaged) return createDbQueue(db);
         fs.mkdirSync(dataDir(), { recursive: true });
         return createFileQueue(path.join(dataDir(), 'telemetry-queue.json'), { debounceMs: 1000 });
+      },
+      // The queue of the other kind (a PC that was a host before / the database queue after a switch) is not kept.
+      clearOtherQueue: () => {
+        if (role === 'host' && db && !dbDamaged) {
+          for (const sfx of ['', '.bak', '.tmp']) fs.rmSync(path.join(dataDir(), 'telemetry-queue.json') + sfx, { force: true });
+        }
       },
       identityExtra: () => {
         let clubName = hostClubName;
@@ -1505,8 +1511,12 @@ if (!app.requestSingleInstanceLock()) {
     } catch {}
   });
   // Crashed window / helper processes: reported by their reason text only.
-  app.on('render-process-gone', (_e, _wc, details) => logger.error('ui', 'Renderer process gone', details?.reason));
-  app.on('child-process-gone', (_e, details) => logger.error('ui', 'Child process gone', `${details?.type}: ${details?.reason}`));
+  app.on('render-process-gone', (_e, _wc, details) => {
+    if (details?.reason !== 'clean-exit') logger.error('ui', 'Renderer process gone', details?.reason);
+  });
+  app.on('child-process-gone', (_e, details) => {
+    if (details?.reason !== 'clean-exit') logger.error('main', 'Child process gone', `${details?.type}: ${details?.reason}`);
+  });
   app.on('quit', cleanShutdown);
 
   app.whenReady().then(async () => {
@@ -1525,6 +1535,7 @@ if (!app.requestSingleInstanceLock()) {
         dbDamaged = true;
         if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = `${err.message}`.slice(0, 300);
       }
+      if (config.mode === 'host') startTelemetry('host'); // the most important failure to report (a file queue: the database is not touched)
       dialog.showErrorBox('FC Manager', `Could not open the database:\n${err.message}`);
     }
     createWindow();

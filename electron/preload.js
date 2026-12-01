@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('fc', {
     set: (opts) => ipcRenderer.invoke('diagnostics:set', opts),
   },
   // The page's own errors (ErrorBoundary): fire and forget, never answered, never shown.
-  reportUiError: (e) => ipcRenderer.send('telemetry:uiError', { message: String(e?.message ?? '').slice(0, 300), stack: String(e?.stack ?? '').slice(0, 4000) }),
+  reportUiError: (e) => ipcRenderer.send('telemetry:uiError', { kind: ['render', 'window', 'rejection'].includes(e?.kind) ? e.kind : 'render', message: String(e?.message ?? '').slice(0, 300), stack: String(e?.stack ?? '').slice(0, 4000) }),
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),
