@@ -176,3 +176,141 @@ test('config constants', () => {
   assert.deepStrictEqual(cfg.BACKOFF_MS, [60000, 300000, 900000, 3600000]);
   assert.strictEqual(typeof cfg.TELEMETRY_URL, 'string');
 });
+
+// ---- hardening (round 1) ----
+test('db queue: uuids are unique; push without level works; unknown kind rejected', () => {
+  const t = kinds.db();
+  try {
+    const us = new Set();
+    for (let i = 0; i < 50; i++) us.add(t.q.push('event', { i }));
+    assert.strictEqual(us.size, 50);
+    assert.strictEqual(t.q.push('bogus', {}), null);
+    assert.strictEqual(t.q.size().rows, 50);
+  } finally { t.cleanup(); }
+});
+
+test('file queue: unknown kind and oversized body are rejected, nothing stored', () => {
+  const t = kinds.file({ maxBytes: 200 });
+  try {
+    t.q.push('event', { n: 1 }, 'error');
+    assert.strictEqual(t.q.push('bogus', {}), null);
+    assert.strictEqual(t.q.push('event', { pad: 'x'.repeat(500) }, 'error'), null);
+    assert.strictEqual(t.q.size().rows, 1);
+  } finally { t.cleanup(); }
+});
+
+test('db queue: oversized body is rejected without dropping the rest', () => {
+  const t = kinds.db({ maxBytes: 200 });
+  try {
+    t.q.push('event', { n: 1 }, 'error');
+    assert.strictEqual(t.q.push('event', { pad: 'x'.repeat(500) }, 'error'), null);
+    assert.strictEqual(t.q.size().rows, 1);
+  } finally { t.cleanup(); }
+});
+
+test('bytes are real UTF-8 bytes (Armenian text)', () => {
+  const body = { m: 'Սխալ' };
+  const expected = Buffer.byteLength(JSON.stringify(body));
+  for (const make of [kinds.db, kinds.file]) {
+    const t = make();
+    try {
+      t.q.push('event', body, 'error');
+      assert.strictEqual(t.q.size().bytes, expected);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('db queue: an unreadable row is dropped and warned once, the rest is returned', () => {
+  const dir = tmp();
+  const warns = [];
+  const orig = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    const db = openDatabase(path.join(dir, 't.db'));
+    const q = createDbQueue(db);
+    const a = q.push('event', { n: 1 }, 'error');
+    db.prepare("INSERT INTO telemetry_queue (uuid, kind, level, body, created_at) VALUES ('bad','event','error','{oops',1)").run();
+    const c = q.push('event', { n: 3 }, 'error');
+    assert.deepStrictEqual(q.take(10).map((r) => r.uuid), [a, c]);
+    assert.strictEqual(q.size().rows, 2);
+    db.prepare("INSERT INTO telemetry_queue (uuid, kind, level, body, created_at) VALUES ('bad2','event','error','{oops',1)").run();
+    q.take(10);
+    assert.strictEqual(warns.length, 1);
+    db.close();
+  } finally { console.warn = orig; rm(dir); }
+});
+
+test('file queue: an unreadable row is dropped and warned once, the rest is returned', () => {
+  const dir = tmp();
+  const warns = [];
+  const orig = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    const file = path.join(dir, 'q.json');
+    const rows = [
+      { uuid: 'a', kind: 'event', level: 'error', body: '{"n":1}', created_at: 1 },
+      { uuid: 'b', kind: 'event', level: 'error', body: '{oops', created_at: 2 },
+      { uuid: 'c', kind: 'event', level: 'error', body: '{"n":3}', created_at: 3 },
+    ];
+    fs.writeFileSync(file, JSON.stringify({ rows }));
+    const q = createFileQueue(file);
+    assert.deepStrictEqual(q.take(10).map((r) => r.uuid), ['a', 'c']);
+    assert.strictEqual(q.size().rows, 2);
+    assert.strictEqual(warns.length, 1);
+    assert.strictEqual(createFileQueue(file).size().rows, 2); // the cleanup was saved
+  } finally { console.warn = orig; rm(dir); }
+});
+
+test('file queue debounce: saves are merged, flushed by take/ack/clear/flush; compact JSON', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'q.json');
+    const timers = [];
+    const q = createFileQueue(file, { debounceMs: 1000, setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {} });
+    const a = q.push('event', { n: 1 }, 'error');
+    q.push('event', { n: 2 }, 'error');
+    assert.strictEqual(timers.length, 1); // one scheduled save for both pushes
+    assert.strictEqual(timers[0].ms, 1000);
+    assert.ok(!fs.existsSync(file));
+    timers[0].fn();
+    assert.strictEqual(createFileQueue(file).size().rows, 2);
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('\n')); // compact
+    q.push('event', { n: 3 }, 'error');
+    assert.strictEqual(createFileQueue(file).size().rows, 2); // not yet saved
+    q.take(10); // take flushes
+    assert.strictEqual(createFileQueue(file).size().rows, 3);
+    q.push('event', { n: 4 }, 'error');
+    q.ack([a]); // ack flushes
+    assert.strictEqual(createFileQueue(file).size().rows, 3);
+    q.push('event', { n: 5 }, 'error');
+    q.flush();
+    assert.strictEqual(createFileQueue(file).size().rows, 4);
+    q.push('event', { n: 6 }, 'error');
+    q.clear(); // clear flushes
+    assert.strictEqual(createFileQueue(file).size().rows, 0);
+  } finally { rm(dir); }
+});
+
+test('file queue burst: 500 pushes with debounce are quick and the file ends valid', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'q.json');
+    const q = createFileQueue(file, { debounceMs: 1000, setTimer: () => 1, clearTimer: () => {} });
+    const t0 = Date.now();
+    for (let i = 0; i < 500; i++) q.push('event', { i, msg: 'something failed' }, 'error');
+    assert.ok(Date.now() - t0 < 1000);
+    q.flush();
+    const r = readJsonSafe(file);
+    assert.strictEqual(r.from, 'main');
+    assert.strictEqual(r.data.rows.length, 500);
+    assert.strictEqual(createFileQueue(file).size().rows, 500);
+  } finally { rm(dir); }
+});
+
+test('db queue burst over the cap trims in one go and stays within caps', () => {
+  const t = kinds.db({ maxRows: 100 });
+  try {
+    for (let i = 0; i < 300; i++) t.q.push('event', { i }, i % 2 ? 'error' : 'warn');
+    assert.ok(t.q.size().rows <= 100);
+  } finally { t.cleanup(); }
+});

@@ -51,14 +51,15 @@ function readJsonSafe(file) {
   return { data: null, from: null, broken };
 }
 
-function writeJsonSafe(file, obj) {
+// space: JSON indentation (2 for human-edited config files, 0 for compact machine files).
+function writeJsonSafe(file, obj, space = 2) {
   // Keep the current version as the backup — only when it is good, so a broken file never replaces a good backup.
   try {
     const cur = fs.readFileSync(file, 'utf8');
     parseObject(cur);
     writeFileAtomic(file + '.bak', cur);
   } catch {}
-  writeFileAtomic(file, JSON.stringify(obj, null, 2));
+  writeFileAtomic(file, JSON.stringify(obj, null, space));
 }
 
 module.exports = { writeFileAtomic, readJsonSafe, writeJsonSafe };
