@@ -207,3 +207,11 @@ test('ՀԴՄ receipt numbers (ԿՀ) go to the report Excel with leading zeros, a
   assert.equal(khNo('T-000012'), 'T-000012');
   assert.equal(khNo(null), '');
 });
+
+test('an overpayment (more than the monthly fee) is a plain line of what was paid, never a share above 1', () => {
+  for (const amount of [35000, 60000]) {
+    const it = item({ amount, part: 1, monthPrice: 30000 });
+    assert.equal(it.qty, 1);
+    assert.equal(Math.round(it.price * it.qty * 100) / 100 - (it.discountType === 4 ? it.discount : 0), amount);
+  }
+});

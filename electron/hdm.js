@@ -329,9 +329,11 @@ const ceil3 = (n) => Math.ceil(Math.round(Number(n) * 1e6) / 1000) / 1000;
 function partOf(i) {
   const price = round2(i?.monthPrice);
   if (!(price > 0)) return 0;
+  const amount = round2(i.amount);
+  // Paid more than a whole month (an overpayment): never a share above 1 — a plain line of what was paid.
+  if (amount > price) return 0;
   const part = Number(i.part) > 0 ? Math.min(1, Number(i.part)) : 1;
   let qty = round3(part) || 0.001;
-  const amount = round2(i.amount);
   if (round2(price * qty) < amount) qty = ceil3(amount / price);
   return qty;
 }
