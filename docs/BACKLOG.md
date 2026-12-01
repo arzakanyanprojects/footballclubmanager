@@ -5,6 +5,44 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## A separate codebase per club (tenant) on our server
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per club
+
+### What we want
+Each club gets **its own version of the code**, not one shared code for everyone. Clubs in Armenia
+each want things their own way (screens, receipts, rules, reports), and the differences can be
+big. Our server holds each club's code, builds its installer, and serves its updates.
+
+### Design notes
+- **Per club on the server:** its own code (repo or branch), its own builds, its own update channel
+  (`https://updates.<domain>/<clubId>/` → `latest.yml` + exe + blockmap), its own licence, logs and
+  backups. A club only ever receives its own builds.
+- **How to keep the cost under control:** with N fully separate copies, every fix (e.g. the HDM
+  receipt rule, power-cut safety, security fixes) has to be made N times, and clubs drift apart
+  until a fix no longer applies cleanly. Recommended shape, still "own code per club":
+  - one **core** branch (`main`): database safety, backups, HDM/fiscal, network, updater,
+    licence, logging — the parts that must be right for everyone;
+  - one **branch per club** (`club/<clubId>`) made from core, where that club's changes live —
+    any screen, rule or report can be changed there, as much as the club wants;
+  - core fixes are merged into each club branch (tests run per club before its build is
+    released); club changes never go back into core unless we choose to.
+  - Lighter differences (texts, logo, prices, which screens are shown, receipt wording) can be
+    settings instead of code, so not every wish needs its own branch.
+- **Database:** each club branch may add its own tables/columns, but migrations must stay
+  numbered without clashes (e.g. core uses v1–v999, club migrations use a separate range or
+  their own migration table) so a core update never breaks a club's data.
+- **Server pieces:** git hosting for the club repos/branches (private), a build step per club
+  (Windows build machine or CI runner, since the installer is built for Windows), the per-club
+  update folders, and a page listing each club: its branch, version installed, last backup,
+  last errors (from the log-reporting item).
+- **Release per club:** build → QA for that club → upload to that club's update folder. Asking
+  the owner before releasing still applies per club.
+- **Open questions:** how many clubs before full copies become too costly to maintain; who pays
+  for club-specific work; whether a club can later move back onto the plain core version.
+
+---
+
 ## Updates from our own server, then make the GitHub repo private
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
