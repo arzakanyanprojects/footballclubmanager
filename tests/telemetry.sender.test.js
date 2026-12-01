@@ -28,7 +28,7 @@ function startServer() {
       const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1] || null;
       const call = { path: req.url, method: req.method, body, bearer, headers: req.headers, size: Buffer.concat(chunks).length };
       s.calls.push(call);
-      const send = (status, obj, headers) => { res.writeHead(status, { 'content-type': 'application/json', ...(headers || {}) }); res.end(JSON.stringify(obj)); };
+      const send = (status, obj, headers) => { call.status = status; res.writeHead(status, { 'content-type': 'application/json', ...(headers || {}) }); res.end(JSON.stringify(obj)); };
       const ov = s.override && s.override(req.url, call);
       if (ov === 'close') { req.socket.destroy(); return; }
       if (ov === 'hang') return;
@@ -735,7 +735,7 @@ test('systematic 400 on every events call: nothing deleted, few calls, backoff e
     const before = evCalls(srv).length;
     await e.sender.flushNow();
     const used = evCalls(srv).length - before;
-    assert.ok(used >= 1 && used <= 3, `tick ${k} used ${used}`);
+    assert.ok(used >= 1 && used <= 7, `tick ${k} used ${used}`);
     for (let i = 0; i < used; i++) times.push(e.clock.t);
     const n = srv.calls.length;
     e.clock.t += waits[k] - 1000;
@@ -751,14 +751,71 @@ test('systematic 400 on every events call: nothing deleted, few calls, backoff e
 test('capped search with accepted rows drops only the proven rows and never more than 16 search calls', async () => withServer(async (srv) => {
   const e = makeEnv(srv, { queue: memQueue() });
   await e.sender.flushNow();
-  for (let i = 0; i < 100; i++) pushEvent(e.queue, i % 7 === 0 ? 'POISON' : `e${i}`);
+  const poison = new Set();
+  const all = [];
+  for (let i = 0; i < 100; i++) {
+    const u = pushEvent(e.queue, i % 7 === 0 ? 'POISON' : `e${i}`);
+    all.push(u);
+    if (i % 7 === 0) poison.add(u);
+  }
   srv.override = (p, c) => (p === '/v1/events' && c.body.events.some((x) => x.message === 'POISON') ? { status: 400, body: {} } : undefined);
   e.clock.t += 400000;
   const before = evCalls(srv).length;
   await e.sender.flushNow();
-  assert.ok(evCalls(srv).length - before <= 17);
-  assert.ok(events(e.queue).length >= 1); // not everything is gone: only rows proven bad were dropped
-  assert.ok(events(e.queue).every((r) => r.body.message === 'POISON' || true));
+  const tickCalls = evCalls(srv).slice(before);
+  assert.ok(tickCalls.length <= 17, `calls ${tickCalls.length}`);
+  const still = new Set(events(e.queue).map((r) => r.uuid));
+  const removed = all.filter((u) => !still.has(u));
+  const okSent = new Set(tickCalls.filter((c) => c.status === 200).flatMap((c) => c.body.events.map((x) => x.uuid)));
+  const refusedAlone = new Set(tickCalls.filter((c) => c.status === 400 && c.body.events.length === 1).map((c) => c.body.events[0].uuid));
+  for (const u of removed) {
+    if (poison.has(u)) assert.ok(refusedAlone.has(u), 'a poison row is dropped only after being refused alone');
+    else assert.ok(okSent.has(u), 'a good row is removed only after a 200 carried it');
+  }
+  assert.ok(removed.some((u) => poison.has(u)), 'drop path ran');
+  assert.ok(still.size >= 1, 'the cap stopped the search');
+  e.cleanup();
+}));
+
+test('two bad rows in different halves do not jam the queue', async () => withServer(async (srv) => {
+  const e = makeEnv(srv, { queue: memQueue() });
+  await e.sender.flushNow();
+  const all = [];
+  for (let i = 0; i < 100; i++) all.push(pushEvent(e.queue, i === 10 || i === 60 ? 'POISON' : `e${i}`));
+  srv.override = (p, c) => (p === '/v1/events' && c.body.events.some((x) => x.message === 'POISON') ? { status: 400, body: {} } : undefined);
+  const perTick = [];
+  for (let k = 0; k < 15 && events(e.queue).length; k++) {
+    e.clock.t += 400000;
+    const before = evCalls(srv).length;
+    await e.sender.flushNow();
+    perTick.push(evCalls(srv).length - before);
+  }
+  assert.strictEqual(events(e.queue).length, 0);
+  for (const n of perTick) assert.ok(n <= 17, `calls ${n}`);
+  const okSent = new Set(evCalls(srv).filter((c) => c.status === 200).flatMap((c) => c.body.events.map((x) => x.uuid)));
+  const good = all.filter((_, i) => i !== 10 && i !== 60);
+  assert.strictEqual(good.filter((u) => okSent.has(u)).length, 98);
+  e.cleanup();
+}));
+
+test('a small clock step back does not clear a 24 h pause or a 1 h backoff', async () => withServer(async (srv) => {
+  const e = makeEnv(srv);
+  e.clock.t = 30 * 24 * 3600 * 1000;
+  await e.sender.flushNow();
+  srv.removed.add('pc-1');
+  e.clock.t += 400000;
+  await e.sender.flushNow();
+  e.clock.t -= 1000;
+  assert.strictEqual(e.sender.state().paused, true);
+  const n = srv.calls.length;
+  await e.sender.flushNow();
+  assert.strictEqual(srv.calls.length, n);
+  e.clock.t += 25 * 3600 * 1000;
+  srv.removed.clear();
+  srv.override = () => ({ status: 500 });
+  for (let k = 0; k < 4; k++) { e.clock.t += 3601000; await e.sender.flushNow(); }
+  e.clock.t -= 1000;
+  assert.strictEqual(e.sender.state().waiting, true);
   e.cleanup();
 }));
 

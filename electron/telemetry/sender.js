@@ -316,6 +316,8 @@ function createSender(deps) {
       }
       log('warn', 'events batch was refused by the server');
       await refusedSearch(batch, tk);
+      more = true; // one search per tick keeps the call count bounded; the rest follows on the next tick
+      return;
     }
   }
 
@@ -344,23 +346,32 @@ function createSender(deps) {
       const acc = res.json && Array.isArray(res.json.accepted) ? res.json.accepted.filter((u) => ids.has(u)) : [];
       if (!acc.length) throw new Halt('backoff', 'BAD_REPLY');
       ackSafe(acc);
+      for (const u of acc) done.add(u);
       accepted += acc.length;
       return true;
     };
+    const done = new Set(); // rows the server already accepted during this search
     // `list` is known to be refused as a whole
-    const go = async (list) => {
+    const go = async (all, top) => {
+      const list = all.filter((e) => !done.has(e.uuid));
+      if (!list.length) return;
       if (list.length === 1) { bad.push(list[0].uuid); return; }
       const mid = list.length >> 1;
       const halves = [list.slice(0, mid), list.slice(mid)];
       const refused = [];
       for (const h of halves) if (!(await probe(h))) refused.push(h);
-      // both halves refused and nothing accepted so far: the server refuses everything (schema change,
-      // proxy) - keep all rows and back off properly instead of walking the whole tree
+      if (accepted === 0 && top) {
+        // bad rows may sit in both halves: try a few single rows before concluding the server refuses everything
+        const idx = [...new Set([0, mid >> 1, mid + ((list.length - mid) >> 1), list.length - 1])];
+        for (const i of idx) if (await probe([list[i]])) break;
+      }
+      // nothing accepted at all: the server refuses everything (schema change, proxy) - keep all rows and
+      // back off properly instead of walking the whole tree
       if (accepted === 0) throw new Halt('backoff', 'REFUSED');
-      for (const h of refused) await go(h);
+      for (const h of refused) await go(h, false);
     };
     try {
-      await go(batch);
+      await go(batch, true);
     } catch (err) {
       if (err !== capped) throw err;
       if (accepted === 0) throw new Halt('backoff', 'REFUSED');
@@ -374,10 +385,11 @@ function createSender(deps) {
   // After a backwards clock jump, waits that are longer than they can ever legitimately be are void.
   function sanitizeClock() {
     const t = now();
-    if (pausedUntil - t > PAUSE_MS) pausedUntil = 0;
+    // generous margins: a small step back (NTP correction) must not clear a legitimate wait
+    if (pausedUntil - t > PAUSE_MS + MAX_RETRY_AFTER_MS) pausedUntil = 0;
     if (pausedUntil > t) {
-      if (blockedUntil - t > PAUSE_MS) blockedUntil = pausedUntil;
-    } else if (blockedUntil - t > MAX_RETRY_AFTER_MS + 1000) {
+      if (blockedUntil - t > PAUSE_MS + MAX_RETRY_AFTER_MS) blockedUntil = pausedUntil;
+    } else if (blockedUntil - t > 2 * MAX_RETRY_AFTER_MS) {
       blockedUntil = 0;
     }
     if (noSecretRetryAt - t > NO_SECRET_RETRY_MS) noSecretRetryAt = 0;
