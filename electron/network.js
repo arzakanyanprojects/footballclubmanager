@@ -216,7 +216,12 @@ function createRemote({
 }) {
   // Tells the host which PC calls (monitoring). Only when pcId is given; the name is percent-encoded (Latin-1 headers).
   const idHeaders = () => {
-    const id = typeof pcId === 'function' ? pcId() : pcId; // a function: read per call (a new id after a change is used at once)
+    let id;
+    try {
+      id = typeof pcId === 'function' ? pcId() : pcId; // a function: read per call (a new id after a change is used at once)
+    } catch {
+      return {}; // telemetry must never break a LAN call
+    }
     if (!id) return {};
     const h = { 'x-fc-pc': String(id) };
     try {

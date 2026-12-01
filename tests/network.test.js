@@ -289,6 +289,29 @@ test('a throwing onClientSeen never breaks a call; a remote without pcId sends n
   }
 });
 
+test('a throwing pcId getter never breaks a call (no header)', async () => {
+  const heads = [];
+  const server = http.createServer((req, res) => {
+    heads.push(req.headers);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: true, version: 1 }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const remote = createRemote({
+    host: '127.0.0.1', port: server.address().port, key: 'k', getUser: () => '',
+    pcId: () => { throw new Error('getter boom'); }, pollMs: 100000,
+  });
+  try {
+    assert.strictEqual((await remote.call('x.get', {})).ok, true);
+    assert.ok(heads.length >= 1);
+    for (const h of heads) assert.ok(!('x-fc-pc' in h));
+  } finally {
+    remote.stop();
+    server.close();
+    server.closeAllConnections?.();
+  }
+});
+
 test('a non-latin computer name still travels in the header', async () => {
   const seen = [];
   const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });

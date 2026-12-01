@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Database, Printer, Plus, Workflow } from 'lucide-react';
+import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Workflow } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { useT, monthName } from '../i18n';
 import { feeShares, parseHolidays } from '../holidays';
@@ -14,6 +14,7 @@ import ActivityLog from '../components/ActivityLog';
 import { useEditLock } from '../components/Locks';
 import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, useConfirm, useToast } from '../components/ui';
 import { INDIVIDUAL_SERVICES } from './Individual';
+import { diagnosticsStatus } from '../diagnosticsText.mjs';
 
 export default function Settings({ route, nav, appState, setAppState }) {
   const t = useT();
@@ -345,6 +346,7 @@ function PcSettings({ appState, setAppState }) {
         <UpdateSettings />
       </div>
     </div>
+    <DiagnosticsSettings />
     {auth.can('settings.hdm') && <div className="card settings-section">
       <div className="card-head">
         <Printer size={17} />
@@ -355,6 +357,81 @@ function PcSettings({ appState, setAppState }) {
       </div>
     </div>}
     </>
+  );
+}
+
+// «Ախտորոշում»: the switch for sending anonymous technical status to the developer + what happens with it.
+// Shown only when a server is configured (available); the status is re-read every 10 s while the tab is open.
+function DiagnosticsSettings() {
+  const t = useT();
+  const toast = useToast();
+  const canEdit = useAuth().can('settings.network');
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const r = await window.fc.diagnostics.get();
+        if (alive && r && typeof r === 'object' && !('error' in r && r.ok === false)) setD(r);
+      } catch {}
+    };
+    load();
+    const id = setInterval(load, 10000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+  if (!d || !d.available) return null;
+  const st = diagnosticsStatus(d);
+  const toggle = async (enabled) => {
+    setBusy(true);
+    try {
+      const r = await window.fc.diagnostics.set({ enabled });
+      if (r && r.ok === false) toast.error(t(`error.${r.error || 'FORBIDDEN'}`));
+      else if (r && typeof r === 'object') setD(r);
+    } catch {
+      toast.error(t('error.FORBIDDEN'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card settings-section">
+      <div className="card-head">
+        <Activity size={17} />
+        <h3>{t('diag.title')}</h3>
+      </div>
+      <div className="card-pad">
+        <Field hint={canEdit ? undefined : t('diag.noPermission')}>
+          <label className="check">
+            <input type="checkbox" checked={!!d.enabled} disabled={!canEdit || busy} onChange={(e) => toggle(e.target.checked)} />
+            <span className="strong">{t('diag.send')}</span>
+          </label>
+        </Field>
+        <div className="small muted">{t('diag.sends')}</div>
+        <div className="small muted">{t('diag.never')}</div>
+        {d.enabled && (
+          <dl className="kv">
+            <dt>{t('diag.lastSent')}</dt>
+            <dd>{st.lastSent || t('diag.lastNever')}</dd>
+            {st.waiting && (
+              <>
+                <dt>{t('diag.waiting')}</dt>
+                <dd>—</dd>
+              </>
+            )}
+            {st.errorKey && (
+              <>
+                <dt>{t('diag.lastError')}</dt>
+                <dd>{t(st.errorKey)}</dd>
+              </>
+            )}
+          </dl>
+        )}
+      </div>
+    </div>
   );
 }
 
