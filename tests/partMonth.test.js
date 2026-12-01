@@ -53,14 +53,64 @@ test('a whole holiday month (paid in full) is a normal line', () => {
   assert.equal(it.adgCode, '85.51');
 });
 
-test('an odd amount: price is the amount ÷ part so the line sums exactly', () => {
+// What the line comes to on the ՀԴՄ: price × quantity, less the discount (per unit %, or the amount off).
+const finalOf = (it) => {
+  const gross = Math.round(it.price * it.qty * 100) / 100;
+  if (it.discountType === 1) return Math.ceil(Math.round((gross - (gross * it.discount) / 100) * 1000) / 10) / 100;
+  if (it.discountType === 4) return Math.round((gross - it.discount) * 100) / 100;
+  return gross;
+};
+
+test('an odd amount over the share: quantity rounded up, the rest as an amount discount, total exact', () => {
   const it = item({ amount: 15001, part: 0.5, monthPrice: 30000 });
-  assert.equal(it.qty, 0.5);
-  assert.equal(Math.round(it.price * it.qty * 100) / 100, 15001);
+  assert.equal(it.price, 30000);
+  assert.equal(it.qty, 0.501);
+  assert.equal(it.discountType, 4);
+  assert.equal(finalOf(it), 15001);
+});
+
+// The club's rule (2026-12): a month's fee is always the monthly fee × the share, then the discount.
+test('a regular month: 30000.00 × 1.000, code 85.51', () => {
+  const it = item({ amount: 30000, part: 1, monthPrice: 30000 });
+  assert.deepEqual([it.price, it.qty, it.discount, it.adgCode], [30000, 1, undefined, '85.51']);
+});
+
+test('a regular month with a 50% discount: 35000.00 × 1.000, Զեղչ 50.00 %, 17500', () => {
+  const it = item({ amount: 17500, part: 1, monthPrice: 35000 });
+  assert.deepEqual([it.price, it.qty, it.discount, it.discountType, it.adgCode], [35000, 1, 50, 1, '85.51']);
+  assert.equal(finalOf(it), 17500);
+});
+
+test('an absence application (1–15 Nov, not a holiday month): 30000.00 × 0.500, code 85.51', () => {
+  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000 });
+  assert.deepEqual([it.price, it.qty, it.discount, it.adgCode], [30000, 0.5, undefined, '85.51']);
+});
+
+test('a contract from 22 Nov, 2 trainings: 30000.00 × 0.200 = 6000', () => {
+  const it = item({ amount: 6000, part: 6000 / 30000, monthPrice: 30000 });
+  assert.deepEqual([it.price, it.qty, it.discount], [30000, 0.2, undefined]);
+});
+
+test('a share that is not a clean ratio (7000 / 30000): × 0.234, 20 dram as the discount, total exactly 7000', () => {
+  const it = item({ amount: 7000, part: 7000 / 30000, monthPrice: 30000 });
+  assert.equal(it.qty, 0.234);
+  assert.equal(it.discountType, 4);
+  assert.equal(it.discount, 20);
+  assert.equal(finalOf(it), 7000);
+});
+
+test('a whole holiday month paid in full stays 85.51; less than a whole one is 85.60', () => {
+  assert.equal(item({ amount: 30000, part: 1, monthPrice: 30000, holiday: true }).adgCode, '85.51');
+  assert.equal(item({ amount: 15000, part: 0.5, monthPrice: 30000, holiday: true }).adgCode, '85.60');
+});
+
+test('products and other payments keep their own line', () => {
+  const it = item({ amount: 5000 });
+  assert.deepEqual([it.price, it.qty], [5000, 1]);
 });
 
 test('part 1, 0 or a missing monthly fee is a whole-month line', () => {
-  for (const i of [{ amount: 30000, part: 1, monthPrice: 30000 }, { amount: 30000, part: 0 }, { amount: 15000, part: 0.5 }]) {
+  for (const i of [{ amount: 30000, part: 1, monthPrice: 30000 }, { amount: 30000, part: 0, monthPrice: 30000 }, { amount: 15000, part: 0.5 }]) {
     const it = item(i);
     assert.equal(it.qty, 1);
     assert.equal(it.adgCode, '85.51');
@@ -148,4 +198,12 @@ test('un-paying or changing the amount clears month_part (a later full payment m
   c = monthly(service, studentId, '2026-12');
   ok(service.call('charges.update', { id: c.id, version: c.version, amount: 30000 }));
   assert.equal(monthly(service, studentId, '2026-12').month_part ?? null, null);
+});
+
+test('ՀԴՄ receipt numbers (ԿՀ) go to the report Excel with leading zeros, as text', async () => {
+  const { khNo } = await import('../electron/reportSheets.mjs');
+  assert.equal(khNo('1211'), '00001211');
+  assert.equal(khNo(1211), '00001211');
+  assert.equal(khNo('T-000012'), 'T-000012');
+  assert.equal(khNo(null), '');
 });

@@ -8,7 +8,7 @@ import { SendRemindersButton } from '../components/Notify';
 import { useHdm, fullPrices } from '../components/Hdm';
 import { useCustomerReceipt } from '../components/Thermal';
 import { useMessenger } from '../components/Messenger';
-import { useRpc, rpc, fmtDate, todayIso, currentPeriod, addMonths, saveCsv, money } from '../lib';
+import { useRpc, rpc, fmtDate, todayIso, currentPeriod, addMonths, saveCsv, money, khNo } from '../lib';
 import {
   Badge, Button, Empty, Field, Loading, Modal, Money, RowMenu, SearchBox, Segmented, StudentPicker, Tabs,
   useAction, useClub, useConfirm,
@@ -298,7 +298,7 @@ export function ChargesTable({ rows, showStudent, selectable, onOpenStudent, stu
                 <MethodTag method={c.method} />
                 {c.paid_by && c.paid_by !== 'system' ? ` · ${c.paid_by}` : ''}
               </div>
-              {c.hdm_receipt && <div className="hdm-no">{t('hdm.short')} № {c.hdm_receipt}</div>}
+              {c.hdm_receipt && <div className="hdm-no">{t('hdm.short')} № {khNo(c.hdm_receipt)}</div>}
             </>
           ) : (
             dash
@@ -382,7 +382,7 @@ export function ChargesTable({ rows, showStudent, selectable, onOpenStudent, stu
       label: t('columns.receipt'),
       defaultHidden: true,
       head: () => <th>{t('columns.receipt')}</th>,
-      cell: (c) => <td className="nowrap">{c.hdm_receipt || dash}</td>,
+      cell: (c) => <td className="nowrap">{khNo(c.hdm_receipt) || dash}</td>,
     },
     {
       id: 'note',
@@ -535,28 +535,27 @@ export function studentMonthFee(fee, period, club, joinDate) {
 }
 // The part of a month (0–1) this student pays by the holidays and joining late, e.g. 0.5 for December.
 export const monthPart = (period, club, joinDate) => studentMonthFee(1000, period, club, joinDate) / 1000;
-// The part (0 < part < 1) a monthly charge was paid for, or 0: the one saved with it, else by the holidays — the
-// latter only while it is billed at exactly that part of the fee (not an application's half or a special price).
-export function chargePart(c, club, fee) {
-  if (c?.kind !== 'monthly' || c.individual) return 0;
-  const saved = Number(c.month_part);
-  // A saved part counts only while the amount still fits it (≤ fee × part, a discount may make it less): a charge
-  // later paid in full must not print 60000.00 × 0.500 on the fiscal receipt.
-  if (saved > 0) return saved < 1 && Number(c.amount) <= Math.round(Number(fee) * saved) ? saved : 0;
-  const p = monthPart(c.period, club, c.join_date);
-  return p > 0 && p < 1 && !c.excused_by && Number(c.amount) === Math.round(Number(fee) * p) ? p : 0;
-}
-// A part-month ՀԴՄ line: the monthly fee × the part (30000.00 × 0.500). With «Զեղչով վճարում» the price is the
-// group's whole-month fee and the discount is printed on top; otherwise the price is what was paid ÷ the part.
+// A monthly fee's ՀԴՄ line, the club's rule (2026-12): line 1 is always the monthly fee (30000 / 35000) × the share
+// of the month charged — holidays, an absence application, joining late, a contract mid-month (2 trainings = 0.200);
+// line 2 is the discount, if any («Զեղչ միավորի վրա 50.00 %»).
+//   charged: what the month is billed at (before a discount typed at the till); fee: the student's own whole-month
+//   fee (a discount category's fee is already lower); part: a part chosen by hand; groupFee: the group's full fee.
 // holiday: a holiday month (the club's closure in the settings) — only those go under the holiday code (85.60).
-const partFields = (part, paid, discountOn, groupFee, holiday) =>
-  part > 0 && part < 1 && Number(paid) > 0
-    ? {
-        part,
-        monthPrice: discountOn && Number(groupFee) > 0 ? Number(groupFee) : Math.round((Number(paid) / part) * 100) / 100,
-        ...(holiday ? { holiday: true } : {}),
-      }
-    : {};
+// {} for individual students and other payments (their own line, quantity 1).
+export function monthLine({ charged, fee, paid, groupFee, part, holiday, individual }) {
+  const price = Math.max(Number(groupFee) || 0, Number(fee) || 0);
+  if (individual || !(price > 0) || !(Number(paid) > 0)) return {};
+  const share = Number(part) > 0 ? Number(part) : Number(fee) > 0 && Number(charged) > 0 ? Number(charged) / Number(fee) : 1;
+  return { part: Math.min(1, Math.round(share * 100000) / 100000), monthPrice: price, ...(holiday ? { holiday: true } : {}) };
+}
+// A paid monthly charge's line, printed later: its saved part (while the amount still fits it), else amount ÷ fee.
+export function paidMonthLine(c, club, groupFee) {
+  if (c?.kind !== 'monthly') return {};
+  const fee = Number(c.student_fee) || Number(c.amount);
+  const saved = Number(c.month_part);
+  const part = saved > 0 && saved < 1 && Number(c.amount) <= Math.round(fee * saved) ? saved : null;
+  return monthLine({ charged: c.amount, fee, paid: c.amount, groupFee, part, holiday: holidayMonth(c.period, club), individual: !!c.individual });
+}
 // A month the club's holidays (closure) fall in.
 const holidayMonth = (period, club) => !!period && feeShares(club)[period] != null;
 // The group's whole-month fee (else the student's).
@@ -597,13 +596,20 @@ export function PayModal({ charges, student, onClose, onDone }) {
       ? fullMonthPrice(groupOfCharge(c), c.student_fee ?? student?.monthly_fee ?? c.amount, c.period, club, c.join_date ?? student?.join_date)
       : c.amount;
   const feeOf = (c) => c.student_fee ?? student?.monthly_fee ?? c.amount;
-  const partOfCharge = (c) =>
-    chargePart({ ...c, individual: c.individual ?? student?.individual, join_date: c.join_date ?? student?.join_date }, club, feeOf(c));
   const lineOf = (c) => ({
     label: chargeLabel(t, c),
     amount: Number(amounts[c.id]),
     ...(discount.on ? { fullPrice: fullOf(c) } : {}),
-    ...partFields(partOfCharge(c), amounts[c.id], discount.on, groupMonthFee(groupOfCharge(c), feeOf(c)), holidayMonth(c.period, club)),
+    ...(c.kind === 'monthly'
+      ? monthLine({
+          charged: c.amount,
+          fee: feeOf(c),
+          paid: amounts[c.id],
+          groupFee: groupMonthFee(groupOfCharge(c), feeOf(c)),
+          holiday: holidayMonth(c.period, club),
+          individual: !!(c.individual ?? student?.individual),
+        })
+      : {}),
   });
   // The amount actually received for each charge; starts at the amount due and can be changed.
   const [amounts, setAmounts] = useState(() => Object.fromEntries(charges.map((c) => [c.id, String(c.amount)])));
@@ -782,7 +788,19 @@ export function ChargeModal({ studentId: fixedStudent, onClose }) {
     const who = student ? `${student.first_name} ${student.last_name}` : '';
     // Real ՀԴՄ: the receipt (and the card payment) first; nothing is saved if it doesn't go through.
     const champ = !!groupOf(student?.group_id)?.championship;
-    const pre = paid ? await hdm.beforePayment({ method, student: who, items: [{ label, amount: Number(amount) }], champ, service: student?.service }) : undefined;
+    // A month's fee: the monthly fee × the share this amount is of it (a contract from the 22nd: 6000 = 30000 × 0.200).
+    const month =
+      kind === 'monthly' && student
+        ? monthLine({
+            charged: amount,
+            fee: student.monthly_fee,
+            paid: amount,
+            groupFee: groupMonthFee(groupOf(student.group_id), student.monthly_fee),
+            holiday: holidayMonth(period, club),
+            individual: !!student.individual,
+          })
+        : {};
+    const pre = paid ? await hdm.beforePayment({ method, student: who, items: [{ label, amount: Number(amount), ...month }], champ, service: student?.service }) : undefined;
     if (pre === false) return;
     const ok = await act(
       () =>
@@ -802,7 +820,7 @@ export function ChargeModal({ studentId: fixedStudent, onClose }) {
     if (!ok) return;
     onClose();
     if (!paid || !ok.id) return;
-    const items = [{ id: ok.id, label, amount: Number(amount) }];
+    const items = [{ id: ok.id, label, amount: Number(amount), ...month }];
     let r = pre;
     if (pre)
       await rpc('charges.setReceipt', { ids: [ok.id], receipt: pre.receiptNo, crn: pre.crn, fiscal: pre.fiscalNo, line: pre.line, full: { [ok.id]: Number(amount) } }).catch(() => {});
@@ -1042,13 +1060,7 @@ function EditChargeModal({ charge, onClose, onPrint }) {
                         id: charge.id,
                         label: chargeLabel(t, charge),
                         amount: charge.amount,
-                        ...partFields(
-                          chargePart(charge, club, charge.student_fee ?? charge.amount),
-                          charge.amount,
-                          false,
-                          0,
-                          holidayMonth(charge.period, club)
-                        ),
+                        ...paidMonthLine(charge, club, groupMonthFee(groupOf(charge.group_id), charge.student_fee)),
                       },
                     ],
                   });
@@ -1253,17 +1265,20 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
   const manual = partMode === 'auto' ? null : Number(partMode);
   const groupFee = groupMonthFee(group, student.monthly_fee);
   const fullOfMonth = (p) => (manual != null ? Math.round(groupFee * manual) : fullMonthPrice(group, student.monthly_fee, p, club, student.join_date));
-  // The part of the month printed on the ՀԴՄ receipt (monthly fee × part), as charges.payMonths saves it.
-  const partOfMonth = (p) => {
-    if (manual != null) return manual < 1 ? manual : 0;
-    const auto = monthPart(p, club, student.join_date);
-    return auto < 1 && amountOf(p) === Math.round(Number(amount) * auto) ? auto : 0;
-  };
+  // The ՀԴՄ line: the group's fee × the share of the month (what the month costs ÷ the fee per month typed).
   const lineOf = (p) => ({
     label: chargeLabel(t, { kind: 'monthly', period: p }),
     amount: amountOf(p),
     ...(discount.on ? { fullPrice: fullOfMonth(p) } : {}),
-    ...partFields(partOfMonth(p), amountOf(p), discount.on, groupFee, holidayMonth(p, club)),
+    ...monthLine({
+      charged: amountOf(p),
+      fee: amount,
+      paid: amountOf(p),
+      groupFee,
+      part: manual,
+      holiday: holidayMonth(p, club),
+      individual: !!student.individual,
+    }),
   });
   const selected = periods.filter((p) => picked.has(p));
   const club = useClub();

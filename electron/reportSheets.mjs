@@ -31,6 +31,9 @@ const pct = (a, b) => (b ? Number(a || 0) / Number(b) : null);
 // '2026-11-15…' → '15/11/2026'
 const dayOf = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
 
+// A ՀԴՄ receipt number (ԿՀ) as the ՀԴՄ prints it: 8 digits with leading zeros (1211 → 00001211), kept as text.
+export const khNo = (n) => (/^\d+$/.test(String(n ?? '')) ? String(n).padStart(8, '0') : n ?? '');
+
 // Columns and rows of each report, ready for the Excel sheet.
 export function sheetOf(kind, rows, t) {
   const months = (s) => String(s || '').split(',').filter(Boolean).sort().map((p) => monthName(t, p)).join(', ');
@@ -93,7 +96,7 @@ export function sheetOf(kind, rows, t) {
         columns: [idx, { key: 'paid_at', header: t('payments.paidAt'), width: 13, type: 'date' }, name, group, { key: 'what', header: t('payments.description'), width: 28 },
           { key: 'method_text', header: t('reports.type'), width: 14 }, { key: 'amount', header: t('payments.amount'), width: 15, type: 'money', sum: true },
           { key: 'receipt', header: t('thermal.hdmReceipt'), width: 13 }, { key: 'hdm_fiscal', header: t('thermal.fiscalNo'), width: 16 }],
-        rows: rows.map((r) => ({ ...r, what: chargeLabel(t, r), method_text: r.method ? t(`method.${r.method}`) : '', receipt: r.hdm_receipt || t('reportsx.noReceipt') })),
+        rows: rows.map((r) => ({ ...r, what: chargeLabel(t, r), method_text: r.method ? t(`method.${r.method}`) : '', receipt: r.hdm_receipt ? khNo(r.hdm_receipt) : t('reportsx.noReceipt') })),
       };
     case 'groupsSummary':
       return {
