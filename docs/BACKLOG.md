@@ -36,6 +36,10 @@ big. Our server holds each club's code, builds its installer, and serves its upd
   (Windows build machine or CI runner, since the installer is built for Windows), the per-club
   update folders, and a page listing each club: its branch, version installed, last backup,
   last errors (from the log-reporting item).
+- **Example workflow — club 2 asks for a change:** we find it in `club/club2`, change it there,
+  test, build club 2's installer, upload it to club 2's update folder → **only club 2's PCs
+  update**; every other club stays on its own version and doesn't notice anything. Each club has
+  its own version numbers (e.g. `1.9.0-club2.3`) so we always know what each club runs.
 - **Release per club:** build → QA for that club → upload to that club's update folder. Asking
   the owner before releasing still applies per club.
 - **Open questions:** how many clubs before full copies become too costly to maintain; who pays
