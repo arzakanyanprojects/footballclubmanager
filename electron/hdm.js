@@ -313,7 +313,8 @@ function receiptItem(settings, line, dep, i) {
     ...(part ? partDiscounted(i, part) : discounted(i)),
     productCode: line.code,
     productName: line.name,
-    adgCode: String((part ? settings.partAdgCode || DEFAULTS.partAdgCode : settings.adgCode) || DEFAULTS.adgCode),
+    // 85.60 is for holiday months only (accounting, 2026-12); other parts (joining late, chosen by hand) stay 85.51.
+    adgCode: String((part && i.holiday ? settings.partAdgCode || DEFAULTS.partAdgCode : settings.adgCode) || DEFAULTS.adgCode),
     unit: line.unit,
   };
 }

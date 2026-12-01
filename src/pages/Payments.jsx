@@ -546,10 +546,17 @@ export function chargePart(c, club, fee) {
 }
 // A part-month ՀԴՄ line: the monthly fee × the part (30000.00 × 0.500). With «Զեղչով վճարում» the price is the
 // group's whole-month fee and the discount is printed on top; otherwise the price is what was paid ÷ the part.
-const partFields = (part, paid, discountOn, groupFee) =>
+// holiday: a holiday month (the club's closure in the settings) — only those go under the holiday code (85.60).
+const partFields = (part, paid, discountOn, groupFee, holiday) =>
   part > 0 && part < 1 && Number(paid) > 0
-    ? { part, monthPrice: discountOn && Number(groupFee) > 0 ? Number(groupFee) : Math.round((Number(paid) / part) * 100) / 100 }
+    ? {
+        part,
+        monthPrice: discountOn && Number(groupFee) > 0 ? Number(groupFee) : Math.round((Number(paid) / part) * 100) / 100,
+        ...(holiday ? { holiday: true } : {}),
+      }
     : {};
+// A month the club's holidays (closure) fall in.
+const holidayMonth = (period, club) => !!period && feeShares(club)[period] != null;
 // The group's whole-month fee (else the student's).
 const groupMonthFee = (group, fallbackFee) => (Number(group?.monthly_fee) > 0 ? Number(group.monthly_fee) : Number(fallbackFee) || 0);
 
@@ -594,7 +601,7 @@ export function PayModal({ charges, student, onClose, onDone }) {
     label: chargeLabel(t, c),
     amount: Number(amounts[c.id]),
     ...(discount.on ? { fullPrice: fullOf(c) } : {}),
-    ...partFields(partOfCharge(c), amounts[c.id], discount.on, groupMonthFee(groupOfCharge(c), feeOf(c))),
+    ...partFields(partOfCharge(c), amounts[c.id], discount.on, groupMonthFee(groupOfCharge(c), feeOf(c)), holidayMonth(c.period, club)),
   });
   // The amount actually received for each charge; starts at the amount due and can be changed.
   const [amounts, setAmounts] = useState(() => Object.fromEntries(charges.map((c) => [c.id, String(c.amount)])));
@@ -1033,7 +1040,13 @@ function EditChargeModal({ charge, onClose, onPrint }) {
                         id: charge.id,
                         label: chargeLabel(t, charge),
                         amount: charge.amount,
-                        ...partFields(chargePart(charge, club, charge.student_fee ?? charge.amount), charge.amount, false),
+                        ...partFields(
+                          chargePart(charge, club, charge.student_fee ?? charge.amount),
+                          charge.amount,
+                          false,
+                          0,
+                          holidayMonth(charge.period, club)
+                        ),
                       },
                     ],
                   });
@@ -1248,7 +1261,7 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
     label: chargeLabel(t, { kind: 'monthly', period: p }),
     amount: amountOf(p),
     ...(discount.on ? { fullPrice: fullOfMonth(p) } : {}),
-    ...partFields(partOfMonth(p), amountOf(p), discount.on, groupFee),
+    ...partFields(partOfMonth(p), amountOf(p), discount.on, groupFee, holidayMonth(p, club)),
   });
   const selected = periods.filter((p) => picked.has(p));
   const club = useClub();

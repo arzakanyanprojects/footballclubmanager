@@ -122,12 +122,12 @@ function ReceiptModal({ job, test, operator, onClose }) {
     setState('printing');
     setError(null);
     const r = await window.fc.hdmPrint({
-      items: job.items.map(({ label, amount, fullPrice, part, monthPrice }) => ({
+      items: job.items.map(({ label, amount, fullPrice, part, monthPrice, holiday }) => ({
         label,
         amount: Number(amount),
         ...(Number(fullPrice) > Number(amount) ? { fullPrice: Number(fullPrice) } : {}),
         // Part of a month: printed as the monthly fee × the part (30000.00 × 0.500).
-        ...(Number(part) > 0 && Number(part) < 1 && Number(monthPrice) > 0 ? { part: Number(part), monthPrice: Number(monthPrice) } : {}),
+        ...(Number(part) > 0 && Number(part) < 1 && Number(monthPrice) > 0 ? { part: Number(part), monthPrice: Number(monthPrice), holiday: !!holiday } : {}),
       })),
       champ: !!job.champ,
       service: job.service || null,

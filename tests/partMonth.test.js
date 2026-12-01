@@ -18,8 +18,8 @@ test('a whole month prints as before: quantity 1, code 85.51', () => {
   assert.equal(it.discount, undefined);
 });
 
-test('half a month prints as the monthly fee × 0.500 under 85.60, no discount', () => {
-  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000 });
+test('half of a holiday month prints as the monthly fee × 0.500 under 85.60, no discount', () => {
+  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000, holiday: true });
   assert.equal(it.qty, 0.5);
   assert.equal(it.price, 30000);
   assert.equal(it.adgCode, '85.60');
@@ -27,16 +27,30 @@ test('half a month prints as the monthly fee × 0.500 under 85.60, no discount',
   assert.equal(it.productCode, '1.7.6');
 });
 
-test('half a month with a 50% discount: 30000 × 0.500, discount 50%', () => {
-  const it = item({ amount: 7500, part: 0.5, monthPrice: 30000, fullPrice: 15000 });
+test('half of a month that is not a holiday month (joining late, chosen by hand) stays on 85.51', () => {
+  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000 });
+  assert.equal(it.qty, 0.5);
+  assert.equal(it.price, 30000);
+  assert.equal(it.adgCode, '85.51');
+});
+
+test('half a holiday month with a 50% discount: 30000 × 0.500, discount 50%, 85.60', () => {
+  const it = item({ amount: 7500, part: 0.5, monthPrice: 30000, fullPrice: 15000, holiday: true });
   assert.equal(it.qty, 0.5);
   assert.equal(it.price, 30000);
   assert.equal(it.discount, 50);
   assert.equal(it.discountType, 1);
+  assert.equal(it.adgCode, '85.60');
 });
 
-test('the part-month code can be changed in the ՀԴՄ settings', () => {
-  assert.equal(item({ amount: 15000, part: 0.5, monthPrice: 30000 }, { ...hdm.DEFAULTS, partAdgCode: '85.59' }).adgCode, '85.59');
+test('the holiday code can be changed in the ՀԴՄ settings', () => {
+  assert.equal(item({ amount: 15000, part: 0.5, monthPrice: 30000, holiday: true }, { ...hdm.DEFAULTS, partAdgCode: '85.59' }).adgCode, '85.59');
+});
+
+test('a whole holiday month (paid in full) is a normal line', () => {
+  const it = item({ amount: 30000, holiday: true });
+  assert.equal(it.qty, 1);
+  assert.equal(it.adgCode, '85.51');
 });
 
 test('an odd amount: price is the amount ÷ part so the line sums exactly', () => {
