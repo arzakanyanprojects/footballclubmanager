@@ -28,6 +28,8 @@ const chargeLabel = (t, c) => {
 };
 
 const pct = (a, b) => (b ? Number(a || 0) / Number(b) : null);
+// '2026-11-15…' → '15/11/2026'
+const dayOf = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
 
 // Columns and rows of each report, ready for the Excel sheet.
 export function sheetOf(kind, rows, t) {
@@ -57,8 +59,20 @@ export function sheetOf(kind, rows, t) {
       return {
         columns: [idx, name, group, { key: 'cat', header: t('students.category'), width: 28 }, { key: 'discount', header: t('reportsx.discount'), width: 11 },
           { key: 'monthly_fee', header: t('students.monthlyFee'), width: 14, type: 'money' }, { key: 'paid_total', header: t('reportsx.paidTotal'), width: 15, type: 'money', sum: true },
+          { key: 'paid_in_range', header: t('reportsx.paidInRange'), width: 15, type: 'money', sum: true },
+          { key: 'payments_text', header: t('reportsx.paymentsList'), width: 58, wrap: true },
           { key: 'status_text', header: t('students.status'), width: 12 }, { key: 'notes', header: t('students.notes'), width: 36, wrap: true }],
-        rows: rows.map((r) => ({ ...r, cat: cat(r), discount: Number(r.monthly_fee) === 0 ? '100%' : ['siblings', 'orphan', 'half'].includes(r.category) ? '50%' : '', status_text: t(`status.${r.status}`) })),
+        rows: rows.map((r) => ({
+          ...r,
+          cat: cat(r),
+          discount: Number(r.monthly_fee) === 0 ? '100%' : ['siblings', 'orphan', 'half'].includes(r.category) ? '50%' : '',
+          status_text: t(`status.${r.status}`),
+          paid_in_range: r.paid_in_range || 0,
+          // One line per payment: 15/11/2026 · 15,000 · EasyPay · Ամսավճար · Նոյեմբեր 2026
+          payments_text: (r.payments || [])
+            .map((p) => [dayOf(p.paid_at), Number(p.amount || 0).toLocaleString('en-US'), p.method ? t(`method.${p.method}`) : '', chargeLabel(t, p)].filter(Boolean).join(' · '))
+            .join('\n'),
+        })),
       };
     case 'attendance':
       return {

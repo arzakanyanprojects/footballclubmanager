@@ -1,0 +1,151 @@
+// Part-of-month payments: the club's closure (holidays in the settings) or a part chosen by hand. The month is paid
+// in full for its open part, and the ՀԴՄ receipt prints the monthly fee × the part (30000.00 × 0.500) under 85.60.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { makeService, ok, seed, columns } = require('./helpers');
+const hdm = require('../electron/hdm');
+
+const line = { name: 'Ուսումնամարզական ծառայություն', code: '1.7.6', unit: 'ամիս' };
+const item = (i, settings = hdm.DEFAULTS) => hdm.receiptItem(settings, line, 1, i);
+const monthly = (service, studentId, period) =>
+  ok(service.call('charges.list', { studentId, kind: 'monthly' })).find((c) => c.period === period);
+
+test('a whole month prints as before: quantity 1, code 85.51', () => {
+  const it = item({ amount: 30000 });
+  assert.equal(it.qty, 1);
+  assert.equal(it.price, 30000);
+  assert.equal(it.adgCode, '85.51');
+  assert.equal(it.discount, undefined);
+});
+
+test('half of a holiday month prints as the monthly fee × 0.500 under 85.60, no discount', () => {
+  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000, holiday: true });
+  assert.equal(it.qty, 0.5);
+  assert.equal(it.price, 30000);
+  assert.equal(it.adgCode, '85.60');
+  assert.equal(it.discount, undefined);
+  assert.equal(it.productCode, '1.7.6');
+});
+
+test('half of a month that is not a holiday month (joining late, chosen by hand) stays on 85.51', () => {
+  const it = item({ amount: 15000, part: 0.5, monthPrice: 30000 });
+  assert.equal(it.qty, 0.5);
+  assert.equal(it.price, 30000);
+  assert.equal(it.adgCode, '85.51');
+});
+
+test('half a holiday month with a 50% discount: 30000 × 0.500, discount 50%, 85.60', () => {
+  const it = item({ amount: 7500, part: 0.5, monthPrice: 30000, fullPrice: 15000, holiday: true });
+  assert.equal(it.qty, 0.5);
+  assert.equal(it.price, 30000);
+  assert.equal(it.discount, 50);
+  assert.equal(it.discountType, 1);
+  assert.equal(it.adgCode, '85.60');
+});
+
+test('the holiday code can be changed in the ՀԴՄ settings', () => {
+  assert.equal(item({ amount: 15000, part: 0.5, monthPrice: 30000, holiday: true }, { ...hdm.DEFAULTS, partAdgCode: '85.59' }).adgCode, '85.59');
+});
+
+test('a whole holiday month (paid in full) is a normal line', () => {
+  const it = item({ amount: 30000, holiday: true });
+  assert.equal(it.qty, 1);
+  assert.equal(it.adgCode, '85.51');
+});
+
+test('an odd amount: price is the amount ÷ part so the line sums exactly', () => {
+  const it = item({ amount: 15001, part: 0.5, monthPrice: 30000 });
+  assert.equal(it.qty, 0.5);
+  assert.equal(Math.round(it.price * it.qty * 100) / 100, 15001);
+});
+
+test('part 1, 0 or a missing monthly fee is a whole-month line', () => {
+  for (const i of [{ amount: 30000, part: 1, monthPrice: 30000 }, { amount: 30000, part: 0 }, { amount: 15000, part: 0.5 }]) {
+    const it = item(i);
+    assert.equal(it.qty, 1);
+    assert.equal(it.adgCode, '85.51');
+  }
+});
+
+test('the charges table gets month_part', () => {
+  const { db } = makeService();
+  assert.ok(columns(db, 'charges').includes('month_part'));
+});
+
+test('December by the default holidays (15.12 – 15.01): 15 000, paid, month_part 0.5', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  const r = ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  assert.equal(r.total, 15000);
+  const c = monthly(service, studentId, '2026-12');
+  assert.equal(c.status, 'paid');
+  assert.equal(c.amount, 15000);
+  assert.equal(c.month_part, 0.5);
+  // The month is paid: nothing is owed for December.
+  assert.ok(!ok(service.call('charges.list', { studentId, kind: 'monthly' })).some((x) => x.period === '2026-12' && x.status === 'unpaid'));
+});
+
+test('a whole month (no holidays) keeps month_part empty', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-11'], amount: 30000, method: 'card' }));
+  const c = monthly(service, studentId, '2026-11');
+  assert.equal(c.amount, 30000);
+  assert.equal(c.month_part, null);
+});
+
+test('a part chosen by hand: half of November → 15 000 paid, month_part 0.5', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  const r = ok(service.call('charges.payMonths', { studentId, periods: ['2026-11'], amount: 30000, method: 'card', part: 0.5 }));
+  assert.equal(r.total, 15000);
+  const c = monthly(service, studentId, '2026-11');
+  assert.equal(c.status, 'paid');
+  assert.equal(c.amount, 15000);
+  assert.equal(c.month_part, 0.5);
+});
+
+test('"whole month" chosen by hand over a holiday month: the full fee, no part', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card', part: 1 }));
+  const c = monthly(service, studentId, '2026-12');
+  assert.equal(c.amount, 30000);
+  assert.equal(c.month_part, null);
+});
+
+test('follows the holidays in Settings: with none, December is a whole month', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('settings.update', { holidays: JSON.stringify([]) }));
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  const c = monthly(service, studentId, '2026-12');
+  assert.equal(c.amount, 30000);
+  assert.equal(c.month_part, null);
+});
+
+test('a part chosen by hand needs «payments.waive» (it takes less than the fee)', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('users.save', { username: 'admin', password: 'admin1', perms: [] }));
+  const admin = ok(service.call('auth.login', { username: 'admin', password: 'admin1' })).token;
+  ok(service.call('users.save', { username: 'cash', password: 'cash11', perms: ['payments.view', 'payments.take'] }, { token: admin }));
+  const token = ok(service.call('auth.login', { username: 'cash', password: 'cash11' })).token;
+  const pay = (period, part) => service.call('charges.payMonths', { studentId, periods: [period], amount: 30000, method: 'card', part }, { token });
+  assert.equal(pay('2026-11', 0.5).error, 'FORBIDDEN');
+  // By the holidays (no part chosen) is still allowed: December comes to 15 000 by itself.
+  assert.equal(ok(pay('2026-12', null)).total, 15000);
+});
+
+test('un-paying or changing the amount clears month_part (a later full payment must not print × 0.500)', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  let c = monthly(service, studentId, '2026-12');
+  ok(service.call('charges.markUnpaid', { id: c.id }));
+  assert.equal(monthly(service, studentId, '2026-12').month_part ?? null, null);
+  ok(service.call('charges.payMonths', { studentId, periods: ['2026-12'], amount: 30000, method: 'card' }));
+  c = monthly(service, studentId, '2026-12');
+  ok(service.call('charges.update', { id: c.id, version: c.version, amount: 30000 }));
+  assert.equal(monthly(service, studentId, '2026-12').month_part ?? null, null);
+});

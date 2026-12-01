@@ -1,11 +1,13 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Tray, Menu, nativeImage, safeStorage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Tray, Menu, nativeImage, safeStorage, clipboard, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { openDatabase } = require('./db');
+const { openDatabase, checkIntegrity } = require('./db');
+const runMarker = require('./runMarker');
 const { createService, DEFAULT_TEMPLATES } = require('./service');
 const notify = require('./notify');
 const network = require('./network');
+const firewall = require('./firewall');
 const PizZip = require('pizzip');
 const { buildReport, buildForm, buildSchedule, buildStudentsTransfer, buildGroups, buildTable, buildSalesAnalysis, buildWorkbook } = require('./xlsx');
 const hdm = require('./hdm');
@@ -19,12 +21,17 @@ const escpos = require('./escpos');
 // This app window, for edit locks (one person on two computers is two editors).
 const INSTANCE_ID = crypto.randomBytes(8).toString('hex');
 const { createGDrive } = require('./gdrive');
+const { createBackups, copyReplace, cloudDailyToDelete, cloudDailyName, CLOUD_DAILY_RE } = require('./backups');
+const { createConfigStore } = require('./configStore');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
 if (process.env.FC_USER_DATA) app.setPath('userData', process.env.FC_USER_DATA);
 
 const DEFAULT_PORT = 47800;
 const BACKUPS_KEPT = 30;
+const CLOUD_EVERY_MS = 30 * 60 * 1000;
+const CLOUD_NAME = 'fcmanager-latest.db';
+const CLOUD_DAILY_KEEP = 14;
 
 let win = null;
 let tray = null;
@@ -37,18 +44,22 @@ let host = null;
 let remote = null;
 let dataVersion = 0;
 let backupTimer = null;
+let cloudTimer = null;
+let cloudFirstTimer = null;
+let backups = null; // power-safe backups (host only)
 let notifier = null;
 const notifyCfg = () => notify.merge(notify.DEFAULTS, config.notify);
 
 // ------------------------------------------------------------------ per-PC config
 const userDir = () => app.getPath('userData');
-const configFile = () => path.join(userDir(), 'config.json');
 const dataDir = () => path.join(userDir(), 'data');
 const dbFile = () => path.join(dataDir(), 'fcmanager.db');
 const backupDir = () => path.join(userDir(), 'backups');
 
-function loadConfig() {
-  const defaults = {
+const configStore = () => createConfigStore({ dir: userDir(), defaults: configDefaults(), hasDatabase: () => fs.existsSync(dbFile()) });
+
+function configDefaults() {
+  return {
     mode: null, // 'host' | 'client'
     port: DEFAULT_PORT,
     accessKey: '',
@@ -63,16 +74,38 @@ function loadConfig() {
     trayHintShown: false,
     cloud: { enabled: false, folder: '', lastAt: null, lastFile: null, lastError: null },
   };
-  try {
-    return { ...defaults, ...JSON.parse(fs.readFileSync(configFile(), 'utf8')) };
-  } catch {
-    return defaults;
-  }
 }
+
+// A broken config.json (power cut mid-save) used to fall back to defaults silently: the main computer forgot its
+// mode and network code, and the other PCs were refused. Now the last good copy / the saved code are put back.
+function loadConfig() {
+  const { config: cfg, recovered } = configStore().load();
+  if (recovered.length) {
+    console.warn('[config] recovered after a broken config.json:', recovered.join(', '));
+    configRecovered = recovered;
+  }
+  return cfg;
+}
+let configRecovered = null;
 
 function saveConfig() {
   fs.mkdirSync(userDir(), { recursive: true });
-  fs.writeFileSync(configFile(), JSON.stringify(config, null, 2));
+  configStore().save(config);
+}
+
+// The main computer's network code, also kept in its own file (written only when the code changes).
+function keepAccessKey() {
+  if (config.mode !== 'host') return;
+  if (!config.accessKey) {
+    config.accessKey = configStore().readKey() || newAccessKey();
+    saveConfig();
+  }
+  // A stable id, made once: client PCs find this computer again by it when its address changes.
+  if (!config.hostId) {
+    config.hostId = configStore().readHostId() || crypto.randomUUID();
+    saveConfig();
+  }
+  if (configStore().readKey() !== config.accessKey || configStore().readHostId() !== config.hostId) configStore().saveKey(config.accessKey, config.hostId);
 }
 
 const newAccessKey = () => {
@@ -92,12 +125,31 @@ function notifyChanged() {
   changeTimer = setTimeout(() => toPage('data-changed'), 80);
 }
 
+// A clean quit: everything stopped first, then the «running» marker goes (so a power cut leaves it behind).
+function cleanShutdown() {
+  stopBackend();
+  runMarker.clear(userDir());
+}
+
 function sendStatus() {
   toPage('connection-status', remote ? remote.isOnline() : true);
 }
 
+// After an unclean stop (power cut / crash): { unclean, at, dbCheck, lastAction }, shown once (see runMarker.js).
+let lastStop = null;
+// The live database is damaged (integrity check after an unclean stop failed, or it could not be opened): nothing is copied
+// over the good backups. Only a successful restore clears it — dismissing the notice does not.
+let dbDamaged = false;
+let verifyNext = false; // check the database again at the next start (after a restore)
+
 function stopBackend() {
   clearInterval(backupTimer);
+  clearInterval(cloudTimer);
+  clearTimeout(cloudFirstTimer);
+  try {
+    backups?.stop(); // writes a pending daily file before the database closes
+  } catch {}
+  backups = null;
   notifier?.stop();
   notifier = null;
   host?.close();
@@ -114,11 +166,22 @@ function stopBackend() {
 async function startBackend() {
   stopBackend();
   if (config.mode === 'host') {
+    keepAccessKey();
     fs.mkdirSync(dataDir(), { recursive: true });
     db = openDatabase(dbFile());
+    // After a power cut: check the database before anything else touches it (the check is not repeated on a restore).
+    if (lastStop && lastStop.dbCheck === null) {
+      lastStop.dbCheck = checkIntegrity(db);
+      if (lastStop.dbCheck !== 'ok') dbDamaged = true;
+    } else if (verifyNext) {
+      verifyNext = false;
+      if (checkIntegrity(db) !== 'ok') dbDamaged = true;
+    }
+    backups = createBackups({ getDb: () => db, dir: backupDir(), blocked: () => dbDamaged });
     service = createService(db, {
       onWrite: () => {
         dataVersion++;
+        backups?.markChanged();
         notifyChanged();
         notifier?.sendNow(); // receipts / alerts go out right away
       },
@@ -147,15 +210,38 @@ async function startBackend() {
       }
     }
     service.ensureMonthlyCharges();
-    autoBackup();
-    backupTimer = setInterval(autoBackup, 60 * 60 * 1000);
+    if (lastStop && !lastStop.lastAction) {
+      try {
+        lastStop.lastAction = service.lastAction();
+      } catch {}
+    }
+    try {
+      // A damaged database is not copied over the good backups (createBackups' blocked() refuses as well).
+      if (!dbDamaged) {
+        backups.writeDaily();
+        backups.prune();
+      }
+    } catch (err) {
+      console.error('[backup] failed:', err.message);
+    }
+    backupTimer = setInterval(() => {
+      if (dbDamaged) return;
+      try {
+        backups?.hourly();
+        backups?.prune();
+      } catch (err) {
+        console.error('[backup] hourly failed:', err.message);
+      }
+    }, 60 * 60 * 1000);
+    cloudTimer = setInterval(() => cloudSync(), CLOUD_EVERY_MS);
+    cloudFirstTimer = setTimeout(() => cloudSync(), 60 * 1000);
     try {
       host = await network.startHost({
         service,
         port: config.port,
         getKey: () => config.accessKey,
         getVersion: () => dataVersion,
-        getInfo: () => ({ club: service.settings().club_name, host: require('os').hostname() }),
+        getInfo: () => ({ club: service.settings().club_name, host: require('os').hostname(), hostId: config.hostId }),
       });
     } catch (err) {
       console.error('[host] could not start LAN server:', err.message);
@@ -171,6 +257,23 @@ async function startBackend() {
       getToken: () => authToken,
       onChange: notifyChanged,
       onStatus: sendStatus,
+      identity: () => ({ hostId: config.hostId || '', hostname: config.hostName || '' }),
+      // First good connection: remember who the main computer is (only when nothing is remembered yet).
+      onIdentity: (info) => {
+        if (config.hostId || !info?.hostId) return;
+        if (config.hostName && info.host && String(info.host).toLowerCase() !== String(config.hostName).toLowerCase()) return;
+        config.hostId = info.hostId;
+        config.hostName = info.host || config.hostName || '';
+        saveConfig();
+      },
+      // The main computer answers at another address (DHCP after a power cut): follow it, no user action.
+      onMoved: ({ host: address, port }) => {
+        console.warn(`[network] main computer moved: ${config.hostAddress}:${config.hostPort} -> ${address}:${port}`);
+        config.hostAddress = address;
+        config.hostPort = port;
+        saveConfig();
+        toPage('host-moved', { hostAddress: address, hostPort: port });
+      },
     });
   }
 }
@@ -178,21 +281,22 @@ async function startBackend() {
 // ------------------------------------------------------------------ backups (host only)
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
-function createBackup(label = 'manual', { drive = true } = {}) {
-  if (!db) throw new Error('Backups are made on the host PC');
-  fs.mkdirSync(backupDir(), { recursive: true });
+// A manual or before-restore backup (atomic; the cloud copies are made separately, every 30 minutes).
+function createBackup(label = 'manual', { prune = true } = {}) {
+  if (!db || !backups) throw new Error('Backups are made on the host PC');
   const file = path.join(backupDir(), `fcmanager-${stamp()}-${label}.db`);
-  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-  cloudCopy(file);
-  if (drive) gdrive.upload(file);
+  backups.snapshot(file);
+  if (prune) backups.prune();
   return file;
 }
 
 // ------------------------------------------------------------------ OneDrive copy of backups
-// Backups are copied into the OneDrive folder on this PC; the OneDrive app uploads them to the cloud.
+// One file, fcmanager-latest.db, is copied into the OneDrive folder on this PC (replacing the previous copy);
+// the OneDrive app uploads it to the cloud. Older files the user keeps in that folder are never deleted.
 const oneDriveRoot = () => process.env.OneDriveCommercial || process.env.OneDriveConsumer || process.env.OneDrive || '';
 const defaultCloudFolder = () => (oneDriveRoot() ? path.join(oneDriveRoot(), 'FC Manager Backups') : '');
 const cloudFolder = () => config.cloud?.folder || defaultCloudFolder();
+const cloudFile = () => (cloudFolder() ? path.join(cloudFolder(), CLOUD_NAME) : '');
 
 function cloudCopy(file) {
   const c = config.cloud || {};
@@ -201,15 +305,21 @@ function cloudCopy(file) {
     const folder = cloudFolder();
     if (!folder) throw Object.assign(new Error('NO_ONEDRIVE'), { code: 'NO_ONEDRIVE' });
     fs.mkdirSync(folder, { recursive: true });
-    fs.copyFileSync(file, path.join(folder, path.basename(file)));
-    // Keep only the newest copies there too (file names start with the date, so name order is time order).
-    fs.readdirSync(folder)
-      .filter((f) => /^fcmanager-.*\.db$/.test(f))
-      .sort()
-      .reverse()
-      .slice(BACKUPS_KEPT)
-      .forEach((f) => fs.rmSync(path.join(folder, f), { force: true }));
-    config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: path.basename(file), lastError: null };
+    const latest = path.join(folder, CLOUD_NAME);
+    copyReplace(file, latest);
+    // One dated copy per day, kept for the last 14 days; only files named exactly like it are ever deleted.
+    try {
+      const daily = path.join(folder, cloudDailyName());
+      if (!fs.existsSync(daily)) copyReplace(latest, daily);
+      for (const n of cloudDailyToDelete(fs.readdirSync(folder).filter((f) => CLOUD_DAILY_RE.test(f)), CLOUD_DAILY_KEEP)) {
+        try {
+          fs.unlinkSync(path.join(folder, n));
+        } catch {}
+      }
+    } catch (err) {
+      console.error('[backup] OneDrive daily copy failed:', err.message);
+    }
+    config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: CLOUD_NAME, lastError: null };
   } catch (err) {
     console.error('[backup] OneDrive copy failed:', err.message);
     config.cloud = { ...c, lastError: err.code === 'NO_ONEDRIVE' ? 'NO_ONEDRIVE' : err.message };
@@ -217,6 +327,38 @@ function cloudCopy(file) {
   saveConfig();
 }
 
+// Every 30 minutes (and once after start, and when a copy is turned on): the newest daily file goes to OneDrive and
+// Google Drive, replacing the previous copy — only when something changed, or the copy is missing / the last try failed.
+// only: 'cloud' | 'gdrive' limits it to one target (used when that one is turned on).
+function cloudSync({ only = null } = {}) {
+  if (!db || !backups || dbDamaged) return;
+  try {
+    const od = config.cloud?.enabled && only !== 'gdrive';
+    const gd = config.gdrive?.enabled && only !== 'cloud';
+    if (!od && !gd) return;
+    const changed = backups.takeCloudChange();
+    const needOd = od && (changed || !!only || !!config.cloud.lastError || !cloudFile() || !fs.existsSync(cloudFile()));
+    const needGd = gd && (changed || !!only || !!config.gdrive.lastError || !config.gdrive.lastAt);
+    if (!needOd && !needGd) return;
+    const file = backups.latest();
+    if (needOd) cloudCopy(file);
+    if (needGd) {
+      gdrive.upload(file, { name: CLOUD_NAME });
+      // Once a day: also a dated copy (same name → updated, not duplicated, after a restart); then trim to 14 days.
+      const today = cloudDailyName();
+      if (config.gdrive.lastDailyCloud !== today) {
+        gdrive.upload(file, { name: today }).then((done) => {
+          if (!done) return;
+          config.gdrive = { ...config.gdrive, lastDailyCloud: today };
+          saveConfig();
+          gdrive.pruneDailyCloud(CLOUD_DAILY_KEEP);
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[backup] cloud copy failed:', err.message);
+  }
+}
 // ------------------------------------------------------------------ Google Drive copy of backups
 const gdrive = createGDrive({
   getCfg: () => config.gdrive,
@@ -249,22 +391,6 @@ function listBackups() {
       .sort((a, b) => b.at.localeCompare(a.at));
   } catch {
     return [];
-  }
-}
-
-function autoBackup() {
-  if (!db) return;
-  const today = new Date().toISOString().slice(0, 10);
-  const backups = listBackups();
-  if (backups.some((b) => b.name.includes('-auto') && b.at.slice(0, 10) === today)) return;
-  try {
-    createBackup('auto');
-    listBackups()
-      .filter((b) => b.name.includes('-auto'))
-      .slice(BACKUPS_KEPT)
-      .forEach((b) => fs.rmSync(b.path, { force: true }));
-  } catch (err) {
-    console.error('[backup] failed:', err.message);
   }
 }
 
@@ -328,6 +454,7 @@ function createWindow() {
   // Windows shutting down or signing out: quit without asking.
   win.on('session-end', () => {
     quitting = true;
+    cleanShutdown();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -337,11 +464,19 @@ function createWindow() {
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
 
+// The link to the main computer (client only): what the "can't reach" screen shows.
+function netStatus() {
+  if (config.mode !== 'client' || !remote) return { mode: config.mode, online: true };
+  return { mode: 'client', ...remote.status() };
+}
+
 function appState() {
   return {
     config,
     version: app.getVersion(),
     online: remote ? remote.isOnline() : true,
+    lastStop,
+    configRecovered,
     host:
       config.mode === 'host'
         ? {
@@ -473,6 +608,9 @@ function registerIpc() {
     'app:resetMode': () => allowed('settings.network', { offline: true }),
     'app:updateLocal': (patch) => (patch && (patch.hdm || patch.thermal) ? allowed('settings.hdm') : true),
     'host:newKey': () => allowed('settings.network'),
+    // A client must be able to diagnose a main computer that is off (permissions can't be read then).
+    'net:firewallCheck': () => allowed('settings.network', { offline: config.mode === 'client' }),
+    'net:firewallFix': () => allowed('settings.network'),
     'hdm:print': (r) => allowed(r?.practice ? ['settings.hdm'] : ['payments.take', 'payments.hdm']),
     'hdm:test': () => allowed('settings.hdm'),
     'hdm:action': (req) =>
@@ -625,19 +763,44 @@ function registerIpc() {
   });
 
   handle('app:state', () => appState());
+  // This PC stops being the main computer: its code file is kept as host-key.retired.json (config.json no longer says «host»).
+  function retireHostKey() {
+    try {
+      configStore().retireKey();
+    } catch (err) {
+      console.error('[config] retiring the host key failed:', err.message);
+    }
+  }
+  handle('app:dismissStop', () => {
+    lastStop = null; // only hides the notice; dbDamaged stays until a restore
+    return { ok: true };
+  });
 
   handle('app:setup', async (_e, opts) => {
     if (opts.mode === 'host') {
+      // Back to being the main computer: the retired code file (host-key.retired.json) becomes host-key.json again.
+      try {
+        configStore().restoreRetiredKey();
+      } catch (err) {
+        console.error('[config] restoring the retired host key failed:', err.message);
+      }
       config.mode = 'host';
       config.port = Number(opts.port) || DEFAULT_PORT;
-      if (!config.accessKey || config.hostAddress) config.accessKey = newAccessKey();
+      // Keep the code the other PCs already know, if this PC still has it.
+      if (!config.accessKey || config.hostAddress) {
+        config.accessKey = configStore().readKey() || newAccessKey();
+        if (config.hostAddress) config.hostId = configStore().readHostId() || ''; // not the id of the former main computer
+      }
       config.hostAddress = '';
     } else if (opts.mode === 'client') {
       const test = await network.testHost({ host: opts.hostAddress, port: opts.hostPort, key: opts.accessKey });
       if (!test.ok) return test;
+      if (config.mode === 'host') retireHostKey();
       config.mode = 'client';
       config.hostAddress = opts.hostAddress;
       config.hostPort = Number(opts.hostPort) || DEFAULT_PORT;
+      config.hostId = test.result?.hostId || ''; // who the main computer is (see network.relocate)
+      config.hostName = test.result?.host || '';
       config.accessKey = String(opts.accessKey || '').trim().toUpperCase();
     }
     if (opts.operator !== undefined) config.operator = opts.operator;
@@ -649,6 +812,7 @@ function registerIpc() {
 
   handle('app:resetMode', async () => {
     stopBackend();
+    if (config.mode === 'host') retireHostKey();
     config.mode = null;
     authToken = null;
     delete config.authToken;
@@ -671,7 +835,10 @@ function registerIpc() {
 
   handle('host:newKey', () => {
     config.accessKey = newAccessKey();
+    // The code file first: a power cut between the two writes must keep the new code (the one the host-key file wins on load).
+    configStore().saveKey(config.accessKey, config.hostId);
     saveConfig();
+    keepAccessKey();
     return appState();
   });
 
@@ -687,6 +854,25 @@ function registerIpc() {
 
   handle('net:discover', () => network.discoverHosts());
   handle('net:test', (_e, o) => network.testHost({ host: o.hostAddress, port: o.hostPort, key: o.accessKey }));
+  // Client: how the link to the main computer stands (the "can't reach" screen), and a "try now" that also searches.
+  handle('net:status', () => ({ ok: true, result: netStatus() }));
+  handle('net:retry', async () => {
+    await remote?.retryNow();
+    return { ok: true, result: netStatus() };
+  });
+  // Settings → network: is the firewall letting the other PCs in (host), or can this PC reach the main one (client)?
+  handle('net:firewallCheck', async () => {
+    if (config.mode === 'host') {
+      const self = await firewall.check({ exe: process.execPath, tcpPort: config.port, udpPort: network.DISCOVERY_PORT, addresses: network.localAddresses().map((a) => a.address), hostRunning: !!host });
+      return { ok: true, result: { mode: 'host', ...self } };
+    }
+    if (config.mode === 'client') return { ok: true, result: { mode: 'client', ...(await network.checkReach({ host: config.hostAddress, port: config.hostPort, key: config.accessKey, hostId: config.hostId })) } };
+    return { ok: false, error: 'NOT_CONFIGURED' };
+  });
+  handle('net:firewallFix', async () => {
+    if (config.mode !== 'host') return { ok: false, error: 'HOST_ONLY' };
+    return firewall.fix({ exe: process.execPath, tcpPort: config.port, udpPort: network.DISCOVERY_PORT });
+  });
 
   handle('backup:create', () => {
     try {
@@ -700,12 +886,8 @@ function registerIpc() {
     const was = !!config.cloud?.enabled;
     config.cloud = { ...config.cloud, ...patch };
     saveConfig();
-    // Turning it on: send the newest backup right away (or make one).
-    if (!was && config.cloud.enabled && db) {
-      const latest = listBackups()[0];
-      if (latest) cloudCopy(latest.path);
-      else createBackup('manual');
-    }
+    // Turning it on: send the latest copy right away.
+    if (!was && config.cloud.enabled && db) cloudSync({ only: 'cloud' });
     return appState();
   });
   handle('backup:cloudPick', async () => {
@@ -733,14 +915,63 @@ function registerIpc() {
     return restoreFrom(pick.filePaths[0]);
   });
   async function restoreFrom(source) {
-    createBackup('before-restore');
-    stopBackend();
-    for (const suffix of ['-wal', '-shm']) fs.rmSync(dbFile() + suffix, { force: true });
-    fs.copyFileSync(source, dbFile());
-    await startBackend();
-    dataVersion++;
-    notifyChanged();
-    return { ok: true };
+    const dir = backupDir();
+    let held = null; // the chosen file, copied aside first when it lives in the backup folder
+    let result = { ok: true };
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      if (path.resolve(path.dirname(source)).toLowerCase() === path.resolve(dir).toLowerCase()) {
+        held = path.join(dir, `restore-${stamp()}.tmp`);
+        copyReplace(source, held);
+        source = held;
+      }
+      // Safety copy of what is live now: a proper snapshot (no pruning here), or a raw copy of the files when that is not possible.
+      let raw = false;
+      try {
+        createBackup('before-restore', { prune: false });
+      } catch (err) {
+        console.error('[restore] snapshot before restore failed, copying the live files:', err.message);
+        raw = true;
+      }
+      try {
+        stopBackend();
+        if (raw) {
+          const base = path.join(dir, `fcmanager-${stamp()}-before-restore.db`);
+          for (const suffix of ['', '-wal']) {
+            try {
+              if (fs.existsSync(dbFile() + suffix)) copyReplace(dbFile() + suffix, base + suffix);
+            } catch (err) {
+              console.error('[restore] raw copy of', suffix || 'database', 'failed:', err.message);
+            }
+          }
+        }
+        for (const suffix of ['-wal', '-shm']) fs.rmSync(dbFile() + suffix, { force: true });
+        copyReplace(source, dbFile());
+        // A backup is back: the notice about the power cut is done, and the database is checked once more on start.
+        dbDamaged = false;
+        verifyNext = true;
+        lastStop = null;
+      } catch (err) {
+        console.error('[restore] failed:', err.message);
+        result = { ok: false, error: err.message };
+      } finally {
+        try {
+          await startBackend();
+        } catch (err) {
+          console.error('[restore] could not start again:', err.message);
+          if (result.ok) result = { ok: false, error: err.message };
+        }
+      }
+      if (result.ok) {
+        dataVersion++;
+        notifyChanged();
+      }
+    } catch (err) {
+      result = { ok: false, error: err.message };
+    } finally {
+      if (held) fs.rmSync(held, { force: true });
+    }
+    return result;
   }
 
   // Google Drive (main computer only).
@@ -762,12 +993,8 @@ function registerIpc() {
       const was = !!config.gdrive?.enabled;
       config.gdrive = { ...(config.gdrive || {}), ...next };
       saveConfig();
-      // Turning it on: send the newest backup right away (or make one).
-      if (!was && config.gdrive.enabled && db) {
-        const latest = listBackups()[0];
-        if (latest) gdrive.upload(latest.path);
-        else createBackup('manual');
-      }
+      // Turning it on: send the latest copy right away.
+      if (!was && config.gdrive.enabled && db) cloudSync({ only: 'gdrive' });
       notifyGdrive();
       return gdrive.status();
     })
@@ -777,7 +1004,7 @@ function registerIpc() {
   // A fresh backup, sent now (also when automatic sending is off).
   handle('gdrive:uploadNow', () =>
     gdriveCall(async () => {
-      const file = createBackup('manual', { drive: false });
+      const file = createBackup('manual');
       await gdrive.upload(file, { force: true });
       if (config.gdrive?.lastError) throw Object.assign(new Error(config.gdrive.lastError), { code: /^GDRIVE_/.test(config.gdrive.lastError) ? config.gdrive.lastError : 'GDRIVE_API' });
       return gdrive.status();
@@ -1204,14 +1431,22 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true;
   });
+  app.on('quit', cleanShutdown);
 
   app.whenReady().then(async () => {
     config = loadConfig();
+    if (configRecovered) saveConfig(); // don't leave the broken / missing file on disk until the next save
     authToken = config.authToken || null;
+    // A marker left by the previous run = it did not end with a clean quit.
+    lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));
     registerIpc();
     try {
       await startBackend();
     } catch (err) {
+      if (config.mode === 'host') {
+        dbDamaged = true;
+        if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = `${err.message}`.slice(0, 300);
+      }
       dialog.showErrorBox('FC Manager', `Could not open the database:\n${err.message}`);
     }
     createWindow();
@@ -1241,7 +1476,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => {
-    stopBackend();
+    cleanShutdown();
     app.quit();
   });
 }

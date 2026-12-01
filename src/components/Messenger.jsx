@@ -8,17 +8,19 @@ import { rpc, money, todayIso, currentPeriod, fmtDate } from '../lib';
 import { useCan } from './Auth';
 import { Button, Field, Loading, Modal, Segmented, useClub, useToast } from './ui';
 
-export const MESSAGE_KINDS = ['reminder', 'receipt', 'free'];
+export const MESSAGE_KINDS = ['reminder', 'receipt', 'free', 'termination'];
 const DEFAULTS = {
   hy: {
     reminder: 'Բարև Ձեզ, {parent}։\nՀիշեցնում ենք, որ {student}-ի վճարը դեռ կատարված չէ՝ {months} ({amount})։\nԽնդրում ենք կատարել վճարումը։\nՀարգանքով՝ {club}',
     receipt: 'Բարև Ձեզ, {parent}։\nՍտացել ենք {student}-ի վճարումը՝ {amount} ({months})։\nՇնորհակալություն։\n{club}',
     free: 'Բարև Ձեզ, {parent}։\n\n{club}',
+    termination: 'Բարև Ձեզ, {parent}։\nՏեղեկացնում ենք, որ {date}-ից {student}-ի պայմանագիրը ակումբի հետ դադարեցվել է։\nՊատճառը՝ {reason}\nՀարգանքով՝ {club}',
   },
   en: {
     reminder: 'Hello {parent},\nThis is a reminder that the payment for {student} is not made yet: {months} ({amount}).\nPlease make the payment.\nKind regards, {club}',
     receipt: 'Hello {parent},\nWe have received the payment for {student}: {amount} ({months}).\nThank you!\n{club}',
     free: 'Hello {parent},\n\n{club}',
+    termination: 'Hello {parent},\nWe inform you that the contract of {student} with the club is terminated from {date}.\nReason: {reason}\nKind regards, {club}',
   },
 };
 export const defaultTemplate = (lang, kind) => (DEFAULTS[lang] || DEFAULTS.hy)[kind];
@@ -59,13 +61,21 @@ export function buildMessage(t, lang, club, kind, student, charges) {
     student: [student.first_name, student.last_name].filter(Boolean).join(' '),
     months: list.map((c) => (c.kind === 'monthly' && c.period ? monthName(t, c.period) : c.description || t(`charge.${c.kind}`))).join(', '),
     amount: money(list.reduce((s, c) => s + Number(c.amount || 0), 0), club?.currency),
-    date: list[0]?.paid_at ? fmtDate(list[0].paid_at) : fmtDate(todayIso()),
+    date:
+      kind === 'termination' && student.leave_date
+        ? fmtDate(student.leave_date)
+        : list[0]?.paid_at
+          ? fmtDate(list[0].paid_at)
+          : fmtDate(todayIso()),
+    reason: String(student.inactive_reason || '').trim(),
     club: club?.club_name || '',
     clubPhone: club?.club_phone || '',
   };
   let tpl = templateOf(club, lang, kind);
   // Parent's name unknown: «Բարև Ձեզ, {parent}։» → «Բարև Ձեզ։», «Hello {parent},» → «Hello,»
   if (!parent) tpl = tpl.replace(/[ \t]*,?[ \t]*\{parent\}/g, '');
+  // No reason given: the line with {reason} is left out.
+  if (!vars.reason) tpl = tpl.replace(/^[^\n]*\{reason\}[^\n]*(\n|$)/gm, '');
   return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/[ \t]+\n/g, '\n');
 }
 

@@ -89,6 +89,7 @@ module.exports = {
   "status": "Ակտիվություն",
   "inactive_reason": "Պատճառ",
   "leave_date": "Դադարեցման ամսաթիվ",
+  "unilateral": "Միակողմանի դադարեցում",
   "notes": "Նշումներ",
   "parent_first_name": "Անուն",
   "parent_last_name": "Ազգանուն",

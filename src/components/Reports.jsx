@@ -22,7 +22,7 @@ const REPORTS = [
   { id: 'payments', icon: Wallet, open: 'payments' },
   { id: 'debts', icon: AlertTriangle },
   { id: 'feesByGroup', icon: PieChart, params: 'period' },
-  { id: 'discounts', icon: BadgePercent },
+  { id: 'discounts', icon: BadgePercent, params: 'range' },
   { id: 'attendance', icon: CalendarCheck, params: 'period' },
   { id: 'joinsLeaves', icon: UserPlus, params: 'range' },
   { id: 'hdmReceipts', icon: Receipt, params: 'range' },

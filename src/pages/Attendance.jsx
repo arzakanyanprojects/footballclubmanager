@@ -25,12 +25,19 @@ function SubmittedBadge({ filled, total }) {
 
 // The groups page's search and filters, kept while going into a group's sheet and back.
 let cardFilters = { q: '', status: 'all', coach: '', year: '' };
+// The month shown on the groups page and in a group's sheet, kept while going between them.
+let shownMonth = null;
+function useShownMonth() {
+  const [month, setMonth] = useState(() => shownMonth || currentPeriod());
+  return [month, (m) => setMonth((shownMonth = m))];
+}
 const isSubmitted = (g) => g.days_total > 0 && g.days_filled >= g.days_total;
 const groupYear = (g) => (String(g.name || '').match(/(19|20)\d{2}/) || [''])[0];
 
 function GroupCards({ nav }) {
   const t = useT();
-  const { data, loading } = useRpc('groups.list');
+  const [month, setMonth] = useShownMonth();
+  const { data, loading } = useRpc('groups.list', { month });
   const groups = (data || []).filter((g) => !g.archived);
   const locks = useLocks();
   const [flt, setFlt] = useState(cardFilters);
@@ -48,18 +55,17 @@ function GroupCards({ nav }) {
   const doneCount = base.filter(isSubmitted).length;
   const filtered = !!(q || flt.coach || flt.year || flt.status !== 'all');
 
-  // Set up this month's training days for every group, so each card can show its count.
+  // Set up the shown month's training days for every group, so each card can show its count.
   const ids = groups.map((g) => g.id).join(',');
   useEffect(() => {
-    const month = currentPeriod();
     for (const g of groups) if (!g.days_total) rpc('training.ensure', { groupId: g.id, month }).catch(() => {});
-  }, [ids]);
+  }, [ids, month]);
   return (
     <>
       <div className="page-head">
         <div>
           <h1>{t('nav.attendance')}</h1>
-          <div className="sub">{t('sheet.subtitle', { month: monthName(t, currentPeriod()) })}</div>
+          <div className="sub">{t('sheet.subtitle', { month: monthName(t, month) })}</div>
         </div>
       </div>
       {loading && !data ? (
@@ -101,12 +107,25 @@ function GroupCards({ nav }) {
               ))}
             </select>
           )}
-          <PrintAllButton groups={shown} />
+          <PrintAllButton groups={shown} month={month} />
           {filtered && (
             <Button variant="ghost" icon={FilterX} onClick={() => setFlt((cardFilters = { q: '', status: 'all', coach: '', year: '' }))}>
               {t('sheet.clearFilters')}
             </Button>
           )}
+          <div style={{ flex: 1 }} />
+          {month !== currentPeriod() && (
+            <Button variant="ghost" onClick={() => setMonth(currentPeriod())}>
+              {t('sheet.thisMonth')}
+            </Button>
+          )}
+          <div className="row nowrap" style={{ gap: 10 }}>
+            <Button icon={ChevronLeft} onClick={() => setMonth(addMonths(month, -1))} />
+            <div className="strong" style={{ minWidth: 150, textAlign: 'center', fontSize: 15 }}>
+              {monthName(t, month)}
+            </div>
+            <Button icon={ChevronRight} onClick={() => setMonth(addMonths(month, 1))} />
+          </div>
         </div>
         {!shown.length && (
           <div className="card">
@@ -124,7 +143,7 @@ function GroupCards({ nav }) {
               <div className="row">
                 <h3 className="grow">
                   {g.name}
-                  <EditingMark holder={locks[`attendance:${g.id}:${currentPeriod()}`]} />
+                  <EditingMark holder={locks[`attendance:${g.id}:${month}`]} />
                 </h3>
                 <SubmittedBadge filled={g.days_filled} total={g.days_total} />
               </div>
@@ -159,7 +178,7 @@ function GroupSheet({ groupId, nav }) {
   const t = useT();
   const act = useAction();
   const confirm = useConfirm();
-  const [month, setMonth] = useState(currentPeriod());
+  const [month, setMonth] = useShownMonth();
   const [readyMonth, setReadyMonth] = useState(null);
   const [draft, setDraft] = useState({}); // "studentId|date" -> 'present' | 'absent', changed but not saved yet
   const [menu, setMenu] = useState(null); // { day?, add?, x, y }
@@ -517,13 +536,24 @@ function formParts(group, month, students, t) {
       t('sheet.labelValue', { label: t('groups.assistant'), value: person(group.assistant, group.assistant_phone) }),
       t('sheet.labelValue', { label: t('sheet.monthLabel'), value: monthName(t, month) }),
     ],
-    rows: students.map((s, i) => ({ no: i + 1, name: [s.first_name, s.last_name, s.patronymic].filter(Boolean).join(' '), debt: s.overdue || 0 })),
+    rows: students.map((s, i) => ({
+      no: i + 1,
+      name: [s.first_name, s.last_name, s.patronymic].filter(Boolean).join(' '),
+      debt: s.overdue || 0,
+      parent: parentText(s),
+    })),
   };
+}
+
+// «Name Surname, phone» for the optional parent column (either part may be missing).
+function parentText(s) {
+  const name = [s.parent_first_name, s.parent_last_name].filter(Boolean).join(' ') || s.parent_name || '';
+  return [name.trim(), (s.parent_phone || '').trim()].filter(Boolean).join(', ');
 }
 
 // «Տպել բոլորը»: pick groups (all shown ones are ticked), then one PDF with a page per group opens ready to
 // print — championship groups with 4 empty columns, the others with 3. Groups without students are left out.
-function PrintAllButton({ groups }) {
+function PrintAllButton({ groups, month }) {
   const t = useT();
   const canPrint = useCan('attendance.printAll'); // its own tick (Settings → Users)
   const [open, setOpen] = useState(false);
@@ -533,17 +563,18 @@ function PrintAllButton({ groups }) {
       <Button icon={Printer} onClick={() => setOpen(true)}>
         {t('sheet.printAll')}
       </Button>
-      {open && <PrintAllModal groups={groups} onClose={() => setOpen(false)} />}
+      {open && <PrintAllModal groups={groups} month={month} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function PrintAllModal({ groups, onClose }) {
+function PrintAllModal({ groups, month, onClose }) {
   const t = useT();
   const act = useAction();
   const club = useClub();
   const [picked, setPicked] = useState(() => new Set(groups.map((g) => g.id)));
   const [busy, setBusy] = useState(false);
+  const [withParent, setWithParent] = useState(false);
   const toggle = (id) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -552,14 +583,13 @@ function PrintAllModal({ groups, onClose }) {
     });
   const print = async () => {
     setBusy(true);
-    const month = currentPeriod();
     const ok = await act(async () => {
       const pages = [];
       for (const g of groups.filter((x) => picked.has(x.id))) {
         const d = await rpc('training.month', { groupId: g.id, month });
         if (!d?.students?.length) continue;
         const cols = Array.from({ length: g.championship ? 4 : 3 }, (_, i) => `c${i + 1}`);
-        pages.push({ ...formParts(g, month, d.students, t), cols });
+        pages.push({ ...formParts(g, month, d.students, t), cols, parent: withParent });
       }
       if (!pages.length) throw Object.assign(new Error(), { code: 'NO_STUDENTS' });
       return window.fc.print({ perm: 'attendance.printAll', html: formHtml({ pages, t, currency: club.currency, logo: club.club_logo }) });
@@ -590,6 +620,10 @@ function PrintAllModal({ groups, onClose }) {
           <Button size="sm" onClick={() => setPicked(new Set())}>
             {t('sheet.selectNone')}
           </Button>
+          <label className="check">
+            <input type="checkbox" checked={withParent} onChange={(e) => setWithParent(e.target.checked)} />
+            <span>{t('sheet.withParent')}</span>
+          </label>
         </div>
         <div className="day-pick" style={{ maxHeight: '50vh', overflow: 'auto' }}>
           {groups.map((g) => (
@@ -681,7 +715,8 @@ function ExportModal({ group, month, students, onClose }) {
 // bottom right of every page.
 function formHtml({ pages, t, currency, logo }) {
   const esc = (v) => String(v ?? '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
-  const landscape = pages.some((p) => p.cols.length > 5);
+  // The parent column needs the width of a landscape page.
+  const landscape = pages.some((p) => p.cols.length > 5 || p.parent);
   const [pw, ph] = landscape ? [297, 210] : [210, 297];
   const pageH = (ph - 24) * (72 / 25.4) - 18; // pt, inside the top and bottom margins, less the print date line
   const printed = esc(t('sheet.printedOn', { date: fmtDate(todayIso()) }));
@@ -707,6 +742,7 @@ function formHtml({ pages, t, currency, logo }) {
           <th class="name">${esc(t('students.name'))}</th>
           ${p.cols.map(() => '<th class="date"></th>').join('')}
           <th class="debt">${esc(t('sheet.debt'))}</th>
+          ${p.parent ? `<th class="parent">${esc(t('students.parent'))}</th>` : ''}
         </tr></thead>
         <tbody>
           ${p.rows
@@ -714,7 +750,7 @@ function formHtml({ pages, t, currency, logo }) {
               (r, n) =>
                 `<tr><td class="no">${n + 1}</td><td class="name">${esc(r.name)}</td>${p.cols.map(() => '<td class="date"></td>').join('')}<td class="debt">${
                   r.debt ? esc(money(r.debt, currency)) : ''
-                }</td></tr>`
+                }</td>${p.parent ? `<td class="parent">${esc(r.parent)}</td>` : ''}</tr>`
             )
             .join('')}
         </tbody>
@@ -739,6 +775,8 @@ function formHtml({ pages, t, currency, logo }) {
     td.date, th.date { width: ${landscape ? 70 : 95}pt; }
     td.debt, th.debt { width: 80pt; text-align: right; white-space: nowrap; }
     td.debt { color: #c42b2b; font-weight: bold; }
+    th.parent { text-align: left; }
+    td.parent { white-space: nowrap; }
     tr { page-break-inside: avoid; }
     .printed { position: absolute; right: 0; bottom: 0; font-size: 9pt; color: #555; }
     ${pages.map(pageCss).join('\n    ')}

@@ -227,6 +227,13 @@ function createService(db, { onWrite, getNotify } = {}) {
     const free = new Set([1, ...(freeHalves(parseHolidays(settings().holidays)).get(period) || [])]);
     return Math.round((Number(fee) * (100 - 50 * free.size)) / 100);
   };
+  // The part of the month (0–1) a student pays for a month: holidays, and joining on the 16th or later.
+  const studentPart = (period, joinDate) => studentFee(100, period, joinDate) / 100;
+  // The part of a month chosen by hand on a payment: 0 < part < 1 (3 decimals), else null (by the holidays).
+  const manualPart = (v) => {
+    const n = Math.round(Number(v) * 1000) / 1000;
+    return v != null && v !== '' && v !== 'auto' && n > 0 && n <= 1 ? n : null;
+  };
   // The joining month of late joiners gets its half price (unpaid system fees only).
   function priceJoinMonths(studentId = null) {
     for (const c of all(
@@ -296,7 +303,7 @@ function createService(db, { onWrite, getNotify } = {}) {
   // ---------------------------------------------------------------- settings
   const SETTING_KEYS = ['club_name', 'club_address', 'club_phone', 'director_name', 'currency', 'due_day', 'billing_start', 'club_logo', 'holidays',
     'contract_prefix', 'contract_next', // the next new student's contract number: prefix + number
-    'msg_reminder', 'msg_receipt', 'msg_free', // msg_*: WhatsApp / Viber message texts
+    'msg_reminder', 'msg_receipt', 'msg_free', 'msg_termination', // msg_*: WhatsApp / Viber message texts
     'individual_prices']; // «Անհատական» package prices: { service: price }
 
   // A «Դիմում» period on a payment: both dates, the end not before the start; otherwise none.
@@ -924,6 +931,18 @@ function createService(db, { onWrite, getNotify } = {}) {
            FROM students s LEFT JOIN groups g ON g.id = s.group_id WHERE s.status = 'active' AND s.individual = 0 AND in_scope(s.group_id)`
         ),
         newThisMonth: one(`SELECT COUNT(*) AS n FROM students WHERE substr(join_date, 1, 7) = :period AND individual = 0 AND in_scope(group_id)`, { period }).n,
+        // Students terminated this month: made inactive with a leave date («Դադարեցման ամսաթիվ») in this month.
+        leftThisMonth: one(
+          `SELECT COUNT(*) AS n FROM students
+           WHERE status = 'inactive' AND substr(IFNULL(leave_date, ''), 1, 7) = :period AND individual = 0 AND in_scope(group_id)`,
+          { period }
+        ).n,
+        // Of those, the ones the club closed on its own side («Միակողմանի դադարեցում»).
+        leftUnilateralThisMonth: one(
+          `SELECT COUNT(*) AS n FROM students
+           WHERE status = 'inactive' AND unilateral = 1 AND substr(IFNULL(leave_date, ''), 1, 7) = :period AND individual = 0 AND in_scope(group_id)`,
+          { period }
+        ).n,
         collectedThisMonth: byPeriod[period] || 0,
         collectedLastMonth: byPeriod[addMonths(period, -1)] || 0,
         // Today's sales: the payments taken today, and how much of it went through the ՀԴՄ.
@@ -1029,8 +1048,9 @@ function createService(db, { onWrite, getNotify } = {}) {
     },
 
     // ---------------------------------------------------------------- groups
-    // days_total / days_filled: this month's training days, and how many of them have saved attendance.
-    'groups.list': () =>
+    // days_total / days_filled: the month's training days (this month unless `month` is given), and how many
+    // of them have saved attendance.
+    'groups.list': (p) =>
       all(
         `SELECT g.*,
                 (SELECT COUNT(*) FROM students s WHERE s.group_id = g.id AND s.status = 'active') AS student_count,
@@ -1039,7 +1059,7 @@ function createService(db, { onWrite, getNotify } = {}) {
                    AND EXISTS (SELECT 1 FROM attendance a JOIN students s ON s.id = a.student_id
                                WHERE s.group_id = g.id AND a.date = td.date)) AS days_filled
          FROM groups g WHERE in_scope(g.id)`,
-        { period: currentPeriod() }
+        { period: /^\d{4}-\d{2}$/.test(p?.month || '') ? p.month : currentPeriod() }
       ).sort((a, b) => a.archived - b.archived || a.name.localeCompare(b.name, 'hy', { numeric: true, sensitivity: 'base' })),
 
     'groups.save': (p, ctx) => {
@@ -1242,6 +1262,7 @@ function createService(db, { onWrite, getNotify } = {}) {
              parent_messenger = :parent_messenger,
              monthly_fee = :monthly_fee, join_date = :join_date, status = :status, inactive_reason = :inactive_reason, leave_date = :leave_date,
              billing_from = :billing_from, photo = :photo, medical_doc = :medical_doc,
+             unilateral = CASE WHEN :status = 'active' THEN 0 ELSE unilateral END,
              updated_at = datetime('now', 'localtime')
            WHERE id = :id`,
           row
@@ -1281,21 +1302,23 @@ function createService(db, { onWrite, getNotify } = {}) {
     // «Դադարեցում»: the student stops on `date` — becomes inactive with that leave date. Monthly fees
     // for the months after it that are still unpaid are removed (they are no longer owed); the month
     // they stop in stays as it is.
-    'students.terminate': ({ id, date, reason }, ctx) => {
+    // `unilateral`: «Միակողմանի դադարեցում», the club closes the contract on its own side.
+    'students.terminate': ({ id, date, reason, unilateral }, ctx) => {
       const s = one('SELECT id, status FROM students WHERE id = :id', { id });
       if (!s) throw new AppError('NOT_FOUND');
       const d = str(date);
       if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new AppError('DATE_REQUIRED');
+      const uni = unilateral === true || Number(unilateral) === 1 ? 1 : 0;
       run(
-        `UPDATE students SET status = 'inactive', leave_date = :d, inactive_reason = IFNULL(:reason, inactive_reason),
+        `UPDATE students SET status = 'inactive', leave_date = :d, inactive_reason = IFNULL(:reason, inactive_reason), unilateral = :uni,
            updated_at = datetime('now', 'localtime') WHERE id = :id`,
-        { id, d, reason: str(reason) }
+        { id, d, reason: str(reason), uni }
       );
       const removed = run(
         `DELETE FROM charges WHERE student_id = :id AND kind = 'monthly' AND status = 'unpaid' AND period > :month`,
         { id, month: d.slice(0, 7) }
       ).changes;
-      log(ctx, 'student.terminated', `${studentName(id)} — ${d.split('-').reverse().join('/')}`, id, { date: d, reason: str(reason), removed });
+      log(ctx, 'student.terminated', `${studentName(id)} — ${d.split('-').reverse().join('/')}`, id, { date: d, reason: str(reason), removed, ...(uni ? { unilateral: true } : {}) });
       if (s.status !== 'inactive') {
         const now = eventRow(one('SELECT * FROM students WHERE id = :id', { id }));
         emit(ctx, { type: 'student.statusChanged', studentId: id, before: { ...now, status: s.status }, after: now, feeByHand: false });
@@ -1717,7 +1740,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     'notify.messenger': ({ studentId, channel, kind }, ctx) => {
       if (!one('SELECT id FROM students WHERE id = :id', { id: studentId })) throw new AppError('NOT_FOUND');
       const ch = channel === 'viber' ? 'Viber' : 'WhatsApp';
-      const k = ['reminder', 'receipt', 'free'].includes(kind) ? kind : 'free';
+      const k = ['reminder', 'receipt', 'free', 'termination'].includes(kind) ? kind : 'free';
       log(ctx, 'message.messenger', `${studentName(studentId)} — ${ch}`, studentId, { channel: ch, kind: k });
       return true;
     },
@@ -1899,7 +1922,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         run(
           `UPDATE students SET first_name = :first_name, last_name = :last_name, parent_first_name = :parent_first_name, parent_name = :parent_name,
              birth_year = :birth_year, parent_phone = :parent_phone, coach = :coach, service = :service, monthly_fee = :monthly_fee,
-             join_date = :join_date, status = :status, leave_date = :leave_date, billing_from = :billing_from, updated_at = datetime('now', 'localtime')
+             join_date = :join_date, status = :status, leave_date = :leave_date, billing_from = :billing_from,
+             unilateral = CASE WHEN :status = 'active' THEN 0 ELSE unilateral END, updated_at = datetime('now', 'localtime')
            WHERE id = :id`,
           row
         );
@@ -2223,8 +2247,10 @@ function createService(db, { onWrite, getNotify } = {}) {
         if (target?.status === 'paid') throw new AppError('MONTH_ALREADY_PAID');
         if (target) run('DELETE FROM charges WHERE id = :id', { id: target.id });
         dueDate = `${p.period}-${pad(int(settings().due_day, 15))}`;
-        run('UPDATE charges SET period = :period WHERE id = :id', { id: c.id, period: p.period });
+        run('UPDATE charges SET period = :period, month_part = NULL WHERE id = :id', { id: c.id, period: p.period });
       }
+      // A new amount no longer matches the part it was paid for (the receipt line would be wrong).
+      if (amount !== c.amount) run('UPDATE charges SET month_part = NULL WHERE id = :id', { id: c.id });
       run(
         `UPDATE charges SET amount = :amount, description = :description, due_date = :dueDate, note = :note,
                 quantity = :quantity, paid_at = CASE WHEN status = 'paid' THEN IFNULL(:paidAt, paid_at) ELSE paid_at END,
@@ -2269,7 +2295,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         const amount = amounts[id] == null || amounts[id] === '' ? c.amount : int(amounts[id], c.amount);
         if (amount <= 0) throw new AppError('AMOUNT_REQUIRED');
         run(
-          `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user
+          `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user,
+                  month_part = NULL
            WHERE id = :id`,
           { id, amount, paidAt: str(paidAt) || today(), method: methodOf(method), user: ctx.user || null }
         );
@@ -2291,7 +2318,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     'charges.markUnpaid': ({ id }, ctx) => {
       const c = one('SELECT student_id, amount FROM charges WHERE id = :id', { id });
       if (!c) throw new AppError('NOT_FOUND');
-      run(`UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL, excused_by = NULL WHERE id = :id`, { id });
+      run(`UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL, excused_by = NULL, month_part = NULL WHERE id = :id`, { id });
       log(ctx, 'charge.unpaid', `${studentName(c.student_id)} — ${c.amount}`, c.student_id, chargeMeta(id));
       return true;
     },
@@ -2317,11 +2344,16 @@ function createService(db, { onWrite, getNotify } = {}) {
 
     // Records the monthly fee as paid for the chosen months (YYYY-MM): settles the month's charge if it
     // exists (with the amount received), or creates it already paid. Months already paid are skipped.
-    'charges.payMonths': ({ studentId, periods, amount, method, paidAt, note, absenceFrom, absenceTo }, ctx) => {
+    // part: the part of each month paid for, chosen by hand (e.g. 0.5); empty / 'auto' = by the holidays in the
+    // settings (and joining late). A part-month payment pays that month in full; month_part keeps the part for
+    // the ՀԴՄ receipt (monthly fee × part).
+    'charges.payMonths': ({ studentId, periods, amount, method, paidAt, note, absenceFrom, absenceTo, part }, ctx) => {
       const st = one('SELECT monthly_fee, join_date FROM students WHERE id = :id', { id: studentId });
       if (!st) throw new AppError('NOT_FOUND');
       const fee = blank(amount) ? st.monthly_fee : int(amount);
       if (!(fee > 0)) throw new AppError('AMOUNT_REQUIRED');
+      // Part of a month chosen by hand takes less than the month's fee: like a discount, «payments.waive».
+      if (manualPart(part) != null && manualPart(part) < 1 && !may(ctx, 'payments.waive')) throw new AppError('FORBIDDEN');
       const dueDay = pad(int(settings().due_day, 15));
       const absence = absenceRange(absenceFrom, absenceTo);
       const paid = {
@@ -2344,18 +2376,28 @@ function createService(db, { onWrite, getNotify } = {}) {
         // price such as the championship groups' August 2026 at 27 000) — unless another fee was typed in.
         const billed = existing?.status === 'unpaid' ? one('SELECT amount, excused_by FROM charges WHERE id = :id', { id: existing.id }) : null;
         if (billed && (billed.excused_by || fee === Number(st.monthly_fee))) paid.amount = billed.amount;
+        const auto = studentPart(period, st.join_date);
+        const chosen = manualPart(part);
+        if (chosen != null) {
+          paid.amount = Math.round(fee * chosen);
+          paid.monthPart = chosen < 1 ? chosen : null;
+        } else {
+          // By the holidays — only while the month costs exactly that part (not an application's half or a special price).
+          paid.monthPart = auto < 1 && paid.amount === Math.round(fee * auto) ? auto : null;
+        }
         if (existing) {
           run(
             `UPDATE charges SET status = 'paid', amount = :amount, paid_at = :paidAt, method = :method, paid_by = :user,
-                    note = IFNULL(:note, note), absence_from = IFNULL(:absFrom, absence_from), absence_to = IFNULL(:absTo, absence_to)
+                    note = IFNULL(:note, note), absence_from = IFNULL(:absFrom, absence_from), absence_to = IFNULL(:absTo, absence_to),
+                    month_part = :monthPart
              WHERE id = :id`,
             { id: existing.id, ...paid }
           );
           done.push(existing.id);
         } else {
           const r = run(
-            `INSERT INTO charges (student_id, kind, period, amount, due_date, status, paid_at, method, note, absence_from, absence_to, created_by, paid_by)
-             VALUES (:studentId, 'monthly', :period, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :user, :user)`,
+            `INSERT INTO charges (student_id, kind, period, amount, due_date, status, paid_at, method, note, absence_from, absence_to, month_part, created_by, paid_by)
+             VALUES (:studentId, 'monthly', :period, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :monthPart, :user, :user)`,
             { studentId, period, dueDate: `${period}-${dueDay}`, ...paid }
           );
           done.push(Number(r.lastInsertRowid));
@@ -2403,7 +2445,7 @@ function createService(db, { onWrite, getNotify } = {}) {
         run(
           `UPDATE charges SET status = 'unpaid', paid_at = NULL, method = NULL, paid_by = NULL,
              note = TRIM(IFNULL(note, '') || ' ' || :mark), hdm_receipt = NULL, hdm_crn = NULL, hdm_fiscal = NULL, hdm_at = NULL,
-             hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL
+             hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL, month_part = NULL
            WHERE id = :id`,
           { id: r.id, mark: `[ՀԴՄ վերադարձ ${str(returnNo) || ''} ← № ${str(receipt)}]` }
         );
@@ -2458,6 +2500,7 @@ function createService(db, { onWrite, getNotify } = {}) {
         ),
         students: all(
           `SELECT s.id, s.first_name, s.last_name, s.patronymic, s.status,
+                  s.parent_first_name, s.parent_last_name, s.parent_name, s.parent_phone,
                   IFNULL((SELECT SUM(amount) FROM charges c WHERE c.student_id = s.id AND c.status = 'unpaid'), 0) AS unpaid,
                   IFNULL((SELECT SUM(amount) FROM charges c
                           WHERE c.student_id = s.id AND c.status = 'unpaid' AND c.due_date < :t), 0) AS overdue
@@ -2793,14 +2836,32 @@ function createService(db, { onWrite, getNotify } = {}) {
              GROUP BY g.id ORDER BY g.name IS NULL, g.name COLLATE NOCASE`,
             { month, gid }
           );
-        case 'discounts':
-          return all(
-            `SELECT ${student} AS student, g.name AS group_name, s.category, s.monthly_fee, s.status, (SELECT group_concat(n.text, char(10)) FROM (SELECT text FROM student_notes WHERE student_id = s.id ORDER BY id) n) AS notes,
-                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid') AS paid_total
+        // With each student's payments in from – to: the day, the amount, how it was paid and what for.
+        case 'discounts': {
+          const discounted = `(s.category IS NOT NULL OR s.monthly_fee = 0) ${groupFilter}`;
+          const rows = all(
+            `SELECT s.id AS sid, ${student} AS student, g.name AS group_name, s.category, s.monthly_fee, s.status, (SELECT group_concat(n.text, char(10)) FROM (SELECT text FROM student_notes WHERE student_id = s.id ORDER BY id) n) AS notes,
+                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid') AS paid_total,
+                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid'
+                       AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt) AS paid_in_range
              FROM students s LEFT JOIN groups g ON g.id = s.group_id
-             WHERE (s.category IS NOT NULL OR s.monthly_fee = 0) ${groupFilter} ${byGroup}`,
-            { gid }
+             WHERE ${discounted} ${byGroup}`,
+            { gid, f, tt }
           );
+          const pays = all(
+            `SELECT c.student_id, c.paid_at, c.amount, c.method, c.kind, c.period, c.description, c.quantity
+             FROM charges c JOIN students s ON s.id = c.student_id
+             WHERE c.status = 'paid' AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt AND ${discounted}
+             ORDER BY c.paid_at, c.id`,
+            { gid, f, tt }
+          );
+          const byStudent = new Map();
+          for (const p of pays) {
+            if (!byStudent.has(p.student_id)) byStudent.set(p.student_id, []);
+            byStudent.get(p.student_id).push(p);
+          }
+          return rows.map(({ sid, ...r }) => ({ ...r, payments: byStudent.get(sid) || [] }));
+        }
         case 'attendance':
           return all(
             `SELECT ${student} AS student, g.name AS group_name,
@@ -3107,15 +3168,30 @@ function createService(db, { onWrite, getNotify } = {}) {
   let feesChecked = null; // { period, at } of the last full check
   const feesDue = () => !feesChecked || feesChecked.period !== currentPeriod() || Date.now() - feesChecked.at > 10 * 60 * 1000;
 
+  const RPC_KEEP_MS = 24 * 60 * 60 * 1000;
+  const RPC_MAX_RESULT = 1024 * 1024; // a bigger answer is not kept (a repeat would run the write again)
+  let lastRpcPurge = 0;
+  // Forgets the answers older than a day. Returns how many were removed.
+  function purgeRpc(now = Date.now()) {
+    lastRpcPurge = now;
+    return run('DELETE FROM rpc_requests WHERE at < :cutoff', { cutoff: now - RPC_KEEP_MS }).changes;
+  }
+
   function call(method, params, ctx = {}) {
     const fn = methods[method];
     if (!fn && !method.startsWith('locks.')) return { ok: false, error: 'UNKNOWN_METHOD' };
     const write = !READ_ONLY.test(method);
+    // Request id from a LAN client (electron/network.js): a write is done once, a repeat gets the saved answer.
+    const rid = write && !method.startsWith('auth.') && typeof ctx.rid === 'string' && ctx.rid.length > 0 && ctx.rid.length <= 80 ? ctx.rid : null;
     try {
       const pc = ctx.pc || ctx.user || null;
       const gate = auth.check(method, write, ctx, params || {});
       if (gate.error) return { ok: false, error: gate.error };
       ctx = gate.ctx;
+      if (rid) {
+        const done = one('SELECT result FROM rpc_requests WHERE rid = :rid', { rid });
+        if (done) return { ok: true, result: JSON.parse(done.result) };
+      }
       const limited = ctx.account && !ctx.account.is_admin && ctx.account.groups;
       scopeNow = limited ? new Set(ctx.account.groups.map(Number)) : null;
       if (!method.startsWith('locks.') && !inScope(method, params || {})) return { ok: false, error: 'OUT_OF_SCOPE' };
@@ -3156,6 +3232,14 @@ function createService(db, { onWrite, getNotify } = {}) {
       pendingEvents = [];
       try {
         result = fn(params || {}, ctx);
+        // The answer is saved in the same transaction as the write: both happen, or neither.
+        if (rid) {
+          const text = JSON.stringify(result === undefined ? null : result);
+          if (text.length <= RPC_MAX_RESULT) {
+            if (Date.now() - lastRpcPurge > 60 * 60 * 1000) purgeRpc();
+            run('INSERT OR REPLACE INTO rpc_requests (rid, result, at) VALUES (:rid, :text, :at)', { rid, text, at: Date.now() });
+          }
+        }
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -3241,9 +3325,17 @@ function createService(db, { onWrite, getNotify } = {}) {
     }
   }
   recalcOldAbsences();
+  purgeRpc();
+
+  // The newest entry of the activity log: what was the last thing saved (shown after a power cut).
+  function lastAction() {
+    const r = one('SELECT at, user, action, details FROM activity_log ORDER BY id DESC LIMIT 1');
+    if (!r) return null;
+    return { at: r.at, user: r.user || null, action: r.action, label: LABELS.actions[r.action] || r.action, details: r.details || null };
+  }
 
   return {
-    call, ensureMonthlyCharges, settings, outbox,
+    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc,
     // For the per-minute timer on the main computer (electron/notify.js): scheduled rules.
     automations: {
       tick: (now) => {

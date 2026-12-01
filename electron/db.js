@@ -539,7 +539,31 @@ const MIGRATIONS = [
   INSERT OR IGNORE INTO settings (key, value) VALUES ('individual_prices',
     '{"Ֆուտբոլ անհ. 4":24000,"Ֆուտբոլ անհ. 8":40000,"Ֆուտբոլ անհ. 12":55000,"Ֆուտբոլ անհ. 16":75000,"Դարպասապահ 4":28000,"Դարպասապահ 8":48000,"Դարպասապահ 12":67000,"Դարպասապահ 16":88000}');
   `,
+  // v40: answers of the writes already done (idempotency for the LAN: a client that lost the reply and repeats
+  // the same request id gets this answer back instead of running the save again). Purged after a day.
+  `CREATE TABLE rpc_requests (
+     rid    TEXT PRIMARY KEY,
+     result TEXT NOT NULL,
+     at     INTEGER NOT NULL
+   ) WITHOUT ROWID;
+   CREATE INDEX rpc_requests_at ON rpc_requests (at);`,
+  // v41: the part of the month a monthly payment was for (the club's closure / holidays, or chosen by hand), e.g.
+  // 0.5; NULL = the whole month. The ՀԴՄ receipt prints it as the monthly fee × the part (30000.00 × 0.500).
+  `ALTER TABLE charges ADD COLUMN month_part REAL;`,
+  // v42: «Միակողմանի դադարեցում» — the club closed the student's contract on its own side (e.g. not paying
+  // and not attending). 1 only while the student stays terminated.
+  `ALTER TABLE students ADD COLUMN unilateral INTEGER NOT NULL DEFAULT 0;`,
 ];
+
+// «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).
+function checkIntegrity(db) {
+  try {
+    const rows = db.prepare('PRAGMA integrity_check').all().map((r) => String(Object.values(r)[0]));
+    return rows.length === 1 && rows[0] === 'ok' ? 'ok' : rows.slice(0, 3).join('; ').slice(0, 300) || 'unknown';
+  } catch (err) {
+    return String(err.message || err).slice(0, 300);
+  }
+}
 
 function seed(db) {
   const now = new Date();
@@ -578,4 +602,4 @@ function openDatabase(file) {
   return db;
 }
 
-module.exports = { openDatabase };
+module.exports = { openDatabase, checkIntegrity };

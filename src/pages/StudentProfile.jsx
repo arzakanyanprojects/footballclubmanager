@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Pencil, Plus, FileSignature, Trash2, Phone, Cake, Shapes, CalendarPlus, Wallet, CalendarCheck, IdCard, UserRound, FileText, Users, StickyNote, FolderOpen, Upload, ExternalLink, Download, Stethoscope, FilePlus2, Printer, UserX, Link2, History,
+  ArrowLeft, Pencil, Plus, FileSignature, Trash2, Phone, Cake, Shapes, CalendarPlus, Wallet, CalendarCheck, IdCard, UserRound, FileText, Users, StickyNote, FolderOpen, Upload, ExternalLink, Download, Stethoscope, FilePlus2, Printer, UserX, Link2, History, MessageCircle,
 } from 'lucide-react';
 import { useT } from '../i18n';
 import { useAuth, useCan } from '../components/Auth';
-import { MessageButton } from '../components/Messenger';
+import { MessageButton, useMessenger } from '../components/Messenger';
 import { useRpc, rpc, age, fmtDate, fmtDateTime, money, readFileBase64, fileSize, todayIso } from '../lib';
 import { Avatar, Badge, Button, Empty, Field, Loading, Modal, Money, Tabs, useAction, useClub, useConfirm } from '../components/ui';
 import { FormSection, CATEGORIES } from './Students';
@@ -351,6 +351,7 @@ export default function StudentProfile({ id, nav }) {
               <Ro label={t('students.status')} value={t(`status.${s.status}`)} />
               {s.status === 'inactive' && <Ro label={t('students.inactiveReason')} value={s.inactive_reason} className="span-2" />}
               {s.leave_date && <Ro label={t('students.leaveDate')} value={fmtDate(s.leave_date)} />}
+              {s.status === 'inactive' && s.unilateral === 1 && <Ro label={t('terminate.unilateral')} value={t('common.yes')} />}
             </div>
           </FormSection>
           <div className="small muted">
@@ -456,12 +457,46 @@ function TerminateModal({ student, onClose }) {
   const lock = useEditLock(`student:${student.id}`);
   const [date, setDate] = useState(todayIso());
   const [reason, setReason] = useState('');
+  const [unilateral, setUnilateral] = useState(false);
+  const [done, setDone] = useState(false);
+  const messenger = useMessenger();
   const save = async () => {
-    if (await act(() => rpc('students.terminate', { id: student.id, date, reason }), t('terminate.done'))) onClose();
+    if (await act(() => rpc('students.terminate', { id: student.id, date, reason, unilateral }), t('terminate.done'))) {
+      // Then offer the message to the parent about the termination and its reason.
+      if (messenger) setDone(true);
+      else onClose();
+    }
   };
+  const title = t('terminate.title', { name: `${student.first_name} ${student.last_name}` });
+  if (done) {
+    return (
+      <Modal
+        title={title}
+        onClose={onClose}
+        width={460}
+        footer={
+          <>
+            <Button onClick={onClose}>{t('common.close')}</Button>
+            <Button
+              variant="primary"
+              icon={MessageCircle}
+              onClick={() => {
+                onClose();
+                messenger.open([student.id], 'termination');
+              }}
+            >
+              {t('messenger.button')}
+            </Button>
+          </>
+        }
+      >
+        <div>{t('terminate.doneText')}</div>
+      </Modal>
+    );
+  }
   return (
     <Modal
-      title={t('terminate.title', { name: `${student.first_name} ${student.last_name}` })}
+      title={title}
       lock={lock}
       onClose={onClose}
       width={460}
@@ -482,6 +517,13 @@ function TerminateModal({ student, onClose }) {
         <Field label={t('terminate.reason')}>
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
+        <div>
+          <label className="check">
+            <input type="checkbox" checked={unilateral} onChange={(e) => setUnilateral(e.target.checked)} />
+            {t('terminate.unilateral')}
+          </label>
+          <div className="muted small" style={{ marginTop: 4 }}>{t('terminate.unilateralHint')}</div>
+        </div>
       </div>
     </Modal>
   );

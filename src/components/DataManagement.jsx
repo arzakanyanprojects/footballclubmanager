@@ -215,7 +215,7 @@ function BackupsCard({ appState, setAppState }) {
   );
 }
 
-// Copies every backup into the OneDrive folder on the host PC; the OneDrive app uploads it to the cloud.
+// Every 30 minutes the latest backup replaces fcmanager-latest.db in the OneDrive folder on the host PC; the OneDrive app uploads it to the cloud.
 function OneDriveBackups({ cloud = {}, setAppState }) {
   const t = useT();
   const set = async (patch) => setAppState(await window.fc.backup.cloudSet(patch));
