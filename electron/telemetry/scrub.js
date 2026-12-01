@@ -23,13 +23,20 @@ const PHONE_LIKE = /\+?\d[\d\s\-().]{6,}\d/g;
 const ARMENIAN_WORD = /[Ա-և]+/g;
 
 // Things that look like long digit runs but are diagnostics we want to keep: dates/times and versions.
+// versions: 1.9.0, 10.0.26100, 120.0.6099.109 (no leading zero, short middle part, so 091.234.567 does not match)
+const VERSION = /(?<![\d.])[1-9]\d{0,2}\.\d{1,2}\.\d{1,5}(?:\.\d{1,5})?(?![\d]|\.\d)/g;
+// Pair-wise dotted phones (91.23.45.67, 91.12.34567): 8-9 digits and every part but the last has exactly 2 digits.
+function pairwisePhoneShape(m) {
+  const parts = m.split('.');
+  const digits = m.replace(/\D/g, '').length;
+  return digits >= 8 && digits <= 9 && parts.slice(0, -1).every((p) => p.length === 2);
+}
 const KEEP = [
   // 2026-12-02, 2026.12.02, optionally with T/space + time + fraction + Z
   /(?<![\d.])(?:19|20)\d{2}[-.](?:0[1-9]|1[0-2])[-.](?:0[1-9]|[12]\d|3[01])(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?(?![\d])/g,
   // 20261202, 20261202T140533Z
   /(?<![\d.])(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:T\d{6}Z?)?(?![\d])/g,
-  // versions: 1.9.0, 10.0.26100 (no leading zero, short middle part, so a dotted phone 091.234.567 does not match)
-  /(?<![\d.])[1-9]\d{0,2}\.\d{1,2}\.\d{1,5}(?:\.\d{1,5})?(?![\d]|\.\d)/g,
+  VERSION,
 ];
 const MARK_OPEN = '';
 const MARK_CLOSE = '';
@@ -54,6 +61,7 @@ function scrub(input, maxLen) {
     const kept = [];
     for (const re of KEEP) {
       t = t.replace(re, (m) => {
+        if (re === VERSION && pairwisePhoneShape(m)) return m; // left for the phone pass
         kept.push(m);
         return `${MARK_OPEN}${kept.length - 1}${MARK_CLOSE}`;
       });

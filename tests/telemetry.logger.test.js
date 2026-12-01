@@ -435,3 +435,12 @@ test('realistic messages, round 2: dates kept, new leak shapes removed', () => {
     assert.ok(pushed[pushed.length - 1].body.stack.includes('2026-12-02T14:05:33Z, then 2026-12-02 14:05 failed'));
   } finally { m.restore(); }
 });
+
+test('versions survive, pair-wise dotted phones do not (fix round 2)', () => {
+  for (const s of ['1.9.0', '10.0.26100', 'Chrome 120.0.6099.109', '1.8.2-beta.1', 'app 1.2.3 on 10.0.26100.1234']) {
+    assert.strictEqual(scrub(s), s, s);
+  }
+  for (const s of ['91.23.45.67', '77.44.55.66', '94.22.33.44', '91.12.34567']) {
+    assert.strictEqual(scrub(`call ${s} now`), 'call <phone> now', s);
+  }
+});
