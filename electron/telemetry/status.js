@@ -1,0 +1,124 @@
+// Builds the status message (spec 7.2) sent to the monitoring server. A pure function of its inputs: no electron,
+// the clock / disk are injectable. The field names, types and lengths follow the server schema
+// (fcmanager-server src/apps/ingest.js); the server drops unknown fields and answers 400 for a wrong type.
+// No personal data: only technical facts, the club name and computer names. Never throws.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { scrub } = require('./scrub');
+
+const CLIENT_WINDOW_MS = 10 * 60 * 1000; // a client counts as connected when seen in the last 10 minutes
+const MAX_CLIENTS = 100; // server limit
+
+const cut = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const nonNeg = (n) => (Number.isFinite(n) && n >= 0 ? Math.floor(n) : null);
+
+// Keeps the last sighting of every client PC (host side; feeds startHost's onClientSeen).
+function createClientTracker({ now = Date.now, windowMs = CLIENT_WINDOW_MS } = {}) {
+  const byId = new Map();
+  return {
+    seen({ pcId, pcName, appVersion, at } = {}) {
+      if (typeof pcId !== 'string' || !pcId) return;
+      const prev = byId.get(pcId);
+      const t = Number.isFinite(at) ? at : now();
+      if (prev && prev.at > t) return;
+      byId.set(pcId, { pcId, pcName: pcName ?? null, appVersion: appVersion ?? null, at: t });
+    },
+    list() {
+      const limit = now() - windowMs;
+      for (const [id, c] of byId) if (c.at < limit) byId.delete(id);
+      return [...byId.values()];
+    },
+  };
+}
+
+function fileSize(file) {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+// deps: role 'host'|'client'; config { clubName, pcName }; appVersion; dbFile (host); backups ({ status() });
+// runMarkerInfo { startedAt (ms), lastStop: { unclean, at } | null }; clients (host: [{ pcId, pcName, appVersion, at }]);
+// hostReachable (client); queueSize; now(); statfs / windows / dataDir (tests, or a client that wants its disk size).
+function collectStatus({
+  role, config = {}, appVersion, dbFile = null, dataDir = null, backups = null, runMarkerInfo = null, clients = null,
+  hostReachable = null, queueSize = 0, now = Date.now, statfs = fs.statfsSync, windows = null,
+}) {
+  const t = now();
+  const s = {
+    appVersion: cut(String(appVersion ?? ''), 50) || 'unknown',
+    role: role === 'host' ? 'host' : 'client',
+    clubName: cut(config?.clubName, 200),
+    pcName: cut(config?.pcName, 200),
+    windows: cut(windows ?? defaultWindows(), 100),
+  };
+
+  const startedAt = Number(runMarkerInfo?.startedAt);
+  s.startedAt = iso(startedAt);
+  s.uptimeSec = Number.isFinite(startedAt) ? nonNeg(Math.round((t - startedAt) / 1000)) : null;
+  // The time of this start when the previous run ended without a clean quit (power cut or crash).
+  s.lastStartAfterPowerCut = runMarkerInfo?.lastStop?.unclean ? iso(startedAt) : null;
+  s.queueSize = Math.max(0, Math.floor(Number(queueSize) || 0));
+
+  if (s.role === 'host') {
+    if (dbFile) {
+      let exists = true;
+      try {
+        fs.statSync(dbFile);
+      } catch {
+        exists = false;
+      }
+      s.dbSizeBytes = exists ? fileSize(dbFile) + fileSize(dbFile + '-wal') : null;
+    }
+    let st = null;
+    try {
+      st = backups?.status?.() || null;
+    } catch {}
+    if (st) {
+      s.lastLocalBackupAt = iso(st.lastLocalAt);
+      s.lastCloudBackupAt = iso(st.lastCloudAt);
+      const err = st.lastError || st.lastCloudError || null;
+      s.lastBackupError = err ? cut(scrub(String(err)), 2000) : null;
+    }
+    const limit = t - CLIENT_WINDOW_MS;
+    const latest = new Map();
+    for (const c of Array.isArray(clients) ? clients : []) {
+      if (!c || typeof c.pcId !== 'string' || !c.pcId || !(c.at >= limit)) continue;
+      const prev = latest.get(c.pcId);
+      if (!prev || prev.at < c.at) latest.set(c.pcId, c);
+    }
+    s.clientsConnected = [...latest.values()].slice(0, MAX_CLIENTS).map((c) => ({
+      pcId: c.pcId.slice(0, 128),
+      pcName: cut(c.pcName, 200),
+      appVersion: cut(c.appVersion, 50),
+      lastSeenAt: iso(c.at),
+    }));
+  } else {
+    s.hostReachable = typeof hostReachable === 'boolean' ? hostReachable : null;
+  }
+
+  const diskDir = dataDir || (s.role === 'host' && dbFile ? path.dirname(dbFile) : null);
+  if (diskDir) {
+    let free = null;
+    try {
+      const r = statfs(diskDir);
+      free = nonNeg(Number(r.bavail) * Number(r.bsize));
+    } catch {}
+    s.diskFreeBytes = free;
+  }
+  return s;
+}
+
+function defaultWindows() {
+  try {
+    return `${os.version()} ${os.release()}`;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { collectStatus, createClientTracker, CLIENT_WINDOW_MS };

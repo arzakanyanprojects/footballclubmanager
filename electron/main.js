@@ -320,8 +320,10 @@ function cloudCopy(file) {
       console.error('[backup] OneDrive daily copy failed:', err.message);
     }
     config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: CLOUD_NAME, lastError: null };
+    backups?.recordCloud(true); // for the monitoring status
   } catch (err) {
     console.error('[backup] OneDrive copy failed:', err.message);
+    backups?.recordCloud(false, err);
     config.cloud = { ...c, lastError: err.code === 'NO_ONEDRIVE' ? 'NO_ONEDRIVE' : err.message };
   }
   saveConfig();

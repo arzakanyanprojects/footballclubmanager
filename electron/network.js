@@ -31,7 +31,25 @@ function broadcastAddresses() {
   return [...set];
 }
 
-function startHost({ service, port, getKey, getVersion, getInfo }) {
+// Client PCs name themselves in headers (x-fc-pc, x-fc-pc-name, x-fc-version). Header values must be Latin-1, so the
+// computer name travels percent-encoded.
+function clientFrom(headers, at = Date.now()) {
+  const pcId = headers['x-fc-pc'];
+  if (typeof pcId !== 'string' || !pcId || pcId.length > 128) return null;
+  const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  let pcName = text(headers['x-fc-pc-name'], 600);
+  if (pcName) {
+    try {
+      pcName = decodeURIComponent(pcName);
+    } catch {}
+    pcName = pcName.slice(0, 200);
+  }
+  return { pcId, pcName, appVersion: text(headers['x-fc-version'], 50), at };
+}
+
+// onClientSeen({ pcId, pcName, appVersion, at }): every authorised call of a client PC (monitoring only).
+// getJoinSecret(): the club's join secret, or null while there is none → GET /club-join answers 404.
+function startHost({ service, port, getKey, getVersion, getInfo, onClientSeen, getJoinSecret }) {
   const server = http.createServer((req, res) => {
     const send = (code, body) => {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -39,6 +57,21 @@ function startHost({ service, port, getKey, getVersion, getInfo }) {
     };
     if (req.method === 'GET' && req.url === '/ping') return send(200, { app: 'FCManager', ...getInfo() });
     if (req.headers['x-fc-key'] !== getKey()) return send(401, { ok: false, error: 'ACCESS_DENIED' });
+    if (onClientSeen) {
+      try {
+        const c = clientFrom(req.headers);
+        if (c) onClientSeen(c);
+      } catch {
+        /* monitoring never breaks a call */
+      }
+    }
+    if (req.method === 'GET' && req.url === '/club-join') {
+      let secret = null;
+      try {
+        secret = getJoinSecret?.() || null;
+      } catch {}
+      return secret ? send(200, { joinSecret: secret }) : send(404, { ok: false, error: 'NOT_FOUND' });
+    }
     if (req.method === 'GET' && req.url === '/version') return send(200, { ok: true, version: getVersion() });
     if (req.method !== 'POST' || req.url !== '/rpc') return send(404, { ok: false, error: 'NOT_FOUND' });
 
@@ -178,8 +211,18 @@ async function resolveName(name) {
 function createRemote({
   host, port, key, getUser, getToken, onChange, onStatus, owner, retryDelays = RETRY_DELAYS,
   identity, onIdentity, onMoved, discover = discoverHosts, test = testHost, resolve = resolveName,
-  pollMs = 3000, offlineAfterMs = 10000, searchEveryMs = 30000,
+  pollMs = 3000, offlineAfterMs = 10000, searchEveryMs = 30000, pcId, appVersion,
 }) {
+  // Tells the host which PC calls (monitoring). Only when pcId is given; the name is percent-encoded (Latin-1 headers).
+  const idHeaders = () => {
+    if (!pcId) return {};
+    const h = { 'x-fc-pc': String(pcId) };
+    try {
+      h['x-fc-pc-name'] = encodeURIComponent(os.hostname());
+    } catch {}
+    if (appVersion) h['x-fc-version'] = String(appVersion);
+    return h;
+  };
   let curHost = host;
   let curPort = port;
   let base = `http://${curHost}:${curPort}`;
@@ -207,7 +250,7 @@ function createRemote({
   async function request(path, opts = {}) {
     const res = await fetch(base + path, {
       ...opts,
-      headers: { 'Content-Type': 'application/json', 'x-fc-key': key, ...(opts.headers || {}) },
+      headers: { 'Content-Type': 'application/json', 'x-fc-key': key, ...idHeaders(), ...(opts.headers || {}) },
       signal: AbortSignal.timeout(opts.timeout || 15000),
     });
     const body = await res.json();

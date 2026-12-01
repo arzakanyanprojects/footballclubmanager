@@ -197,3 +197,111 @@ test('configStore: the host id survives a lost config.json (kept next to the acc
   assert.strictEqual(config.mode, 'host');
   assert.strictEqual(config.hostId, 'id-9');
 });
+
+// ---------------------------------------------------------------- LAN client tracking, /club-join
+const rawGet = (port, urlPath, headers = {}) =>
+  fetch(`http://127.0.0.1:${port}${urlPath}`, { headers }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+async function lanHost(extra = {}) {
+  const port = 41000 + Math.floor(Math.random() * 20000);
+  const host = await network.startHost({
+    service: { call: () => ({ ok: true, result: 1 }) }, port, getKey: () => 'k', getVersion: () => 1, getInfo: () => ({}), ...extra,
+  });
+  return { host, port };
+}
+
+test('/club-join without key → 401, with key → joinSecret', async () => {
+  const { host, port } = await lanHost({ getJoinSecret: () => 'JS-123' });
+  try {
+    assert.strictEqual((await rawGet(port, '/club-join')).status, 401);
+    const r = await rawGet(port, '/club-join', { 'x-fc-key': 'k' });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(r.body, { joinSecret: 'JS-123' });
+    assert.strictEqual((await rawGet(port, '/ping')).status, 200); // still open
+  } finally {
+    host.close();
+  }
+});
+
+test('/club-join with no secret → 404 (also when the host has no getJoinSecret)', async () => {
+  const a = await lanHost({ getJoinSecret: () => null });
+  const b = await lanHost();
+  try {
+    assert.strictEqual((await rawGet(a.port, '/club-join', { 'x-fc-key': 'k' })).status, 404);
+    assert.strictEqual((await rawGet(b.port, '/club-join', { 'x-fc-key': 'k' })).status, 404);
+  } finally {
+    a.host.close();
+    b.host.close();
+  }
+});
+
+test('remote sends x-fc-pc headers and host reports the client via onClientSeen', async () => {
+  const seen = [];
+  const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });
+  const remote = createRemote({
+    host: '127.0.0.1', port, key: 'k', getUser: () => 'u', owner: 'o', pcId: 'pc-1', appVersion: '9.9.9', pollMs: 100000,
+  });
+  try {
+    const r = await remote.call('x.get', {});
+    assert.strictEqual(r.ok, true);
+    assert.ok(seen.length >= 1);
+    const c = seen[seen.length - 1];
+    assert.strictEqual(c.pcId, 'pc-1');
+    assert.strictEqual(c.appVersion, '9.9.9');
+    assert.strictEqual(c.pcName, os.hostname());
+    assert.ok(Math.abs(c.at - Date.now()) < 5000);
+    // a request with a wrong key is not a client sighting; neither is one without a PC id
+    const n = seen.length;
+    await rawGet(port, '/version', { 'x-fc-key': 'bad', 'x-fc-pc': 'evil' });
+    await rawGet(port, '/version', { 'x-fc-key': 'k' });
+    assert.strictEqual(seen.length, n);
+  } finally {
+    remote.stop();
+    host.close();
+  }
+});
+
+test('a throwing onClientSeen never breaks a call; a remote without pcId sends no headers', async () => {
+  const heads = [];
+  const server = http.createServer((req, res) => {
+    heads.push(req.headers);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: true, version: 1 }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const remote = createRemote({ host: '127.0.0.1', port: server.address().port, key: 'k', getUser: () => '', pollMs: 100000 });
+  try {
+    await remote.call('x.get', {});
+    assert.ok(heads.length >= 1);
+    for (const h of heads) assert.ok(!('x-fc-pc' in h) && !('x-fc-version' in h));
+  } finally {
+    remote.stop();
+    server.close();
+    server.closeAllConnections?.();
+  }
+  const { host, port } = await lanHost({ onClientSeen: () => { throw new Error('boom'); } });
+  const r2 = createRemote({ host: '127.0.0.1', port, key: 'k', getUser: () => '', pcId: 'p', pollMs: 100000 });
+  try {
+    assert.strictEqual((await r2.call('x.get', {})).ok, true);
+  } finally {
+    r2.stop();
+    host.close();
+  }
+});
+
+test('a non-latin computer name still travels in the header', async () => {
+  const seen = [];
+  const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });
+  const name = 'Համակարգիչ-1';
+  const orig = os.hostname;
+  os.hostname = () => name;
+  const remote = createRemote({ host: '127.0.0.1', port, key: 'k', getUser: () => '', pcId: 'p', pollMs: 100000 });
+  try {
+    assert.strictEqual((await remote.call('x.get', {})).ok, true);
+    assert.strictEqual(seen[seen.length - 1].pcName, name);
+  } finally {
+    os.hostname = orig;
+    remote.stop();
+    host.close();
+  }
+});
