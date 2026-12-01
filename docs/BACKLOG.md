@@ -5,6 +5,41 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## Admin platform on our server: see all clients at a glance
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** medium (grows with the other VPS items)
+
+### What we want
+A web page on our VPS (only for us, with login) showing what is happening at every client: their
+main PC, connected secondary PCs, licences, database sizes, metrics and stats.
+
+### What it shows
+- **Clubs list:** club name, licence type (demo / paid), **days until the licence expires**
+  (demos and paid ones about to expire highlighted), club's code branch and version installed.
+- **Main (host) PC per club:** online / last seen, app version, Windows version, uptime,
+  power-cut restarts detected, free disk space, **database size** and its growth over time.
+- **Secondary PCs:** how many are connected now / registered, their versions, last seen
+  (shows clients stuck on an old version or that can't reach the host).
+- **Backups:** last local backup, last VPS backup, size, failures.
+- **Errors:** new errors per club (from the log-reporting item), most common errors across clubs.
+- **Usage stats (counts only):** number of students, groups, payments this month, receipts
+  printed, active users — to see which clubs really use the app (and demos that are not used).
+- **Updates:** which clubs have taken a release, which are behind.
+- **Support:** remote-support sessions log (from the remote-support item).
+- **Alerts to us (Telegram):** host offline for long, backups stopped, disk almost full,
+  licence/demo expiring in N days, new error type.
+
+### Design notes
+- Data comes from a **heartbeat** the host PC sends every few minutes (same channel as the
+  log-reporting item); the host reports its secondary PCs too. Works through power cuts: missed
+  heartbeats just show "last seen", queued data is sent when back online.
+- **Privacy:** counts and sizes only — no student/parent names, phones, amounts per person.
+- **Security:** HTTPS, login with a strong password + 2FA for us, never public.
+- Later: actions from this page (issue / renew a licence, extend a demo, start a support
+  request, push a club's update) — each one logged.
+
+---
+
 ## Remote support (only after the club approves)
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
