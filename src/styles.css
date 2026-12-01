@@ -928,7 +928,12 @@ fieldset:disabled .switch { cursor: default; opacity: 0.6; }
 .today-table .link-btn { text-align: left; }
 
 /* Today's sales window: the total of each payment method, then the grand total */
-.today-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.today-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; flex-shrink: 0; }
+/* Only the payments table scrolls: the day tabs above it and the totals under it always stay in view. */
+.modal-body:has(> .today-modal) { display: flex; flex-direction: column; overflow: hidden; }
+.today-modal { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.today-modal > .today-tabs { flex-shrink: 0; }
+.today-modal > .table-wrap { flex: 0 1 auto; min-height: 0; overflow: auto; }
 .today-total { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
 .today-total-sum { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .today-total.grand { border-color: var(--accent); }

@@ -426,7 +426,8 @@ function TodaySalesModal({ nav, onClose }) {
         </>
       }
     >
-      <div className="row wrap" style={{ marginBottom: 12, gap: 10 }}>
+      <div className="today-modal">
+      <div className="row wrap today-tabs" style={{ marginBottom: 12, gap: 10 }}>
         <Segmented
           value={day}
           onChange={setDay}
@@ -451,7 +452,7 @@ function TodaySalesModal({ nav, onClose }) {
           title={day === today ? t(data.mine ? 'dash.todayNoneMine' : 'dash.todayNone') : t(data.mine ? 'dash.periodNoneMine' : 'dash.periodNone')}
         />
       ) : (
-        <div className="table-wrap" style={{ maxHeight: '60vh', overflow: 'auto' }}>
+        <div className="table-wrap">
           <table className="table today-table">
             <thead>
               <tr>
@@ -504,6 +505,7 @@ function TodaySalesModal({ nav, onClose }) {
           </div>
         </div>
       )}
+      </div>
     </Modal>
   );
 }
