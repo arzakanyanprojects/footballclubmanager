@@ -37,7 +37,7 @@ const groupYear = (g) => (String(g.name || '').match(/(19|20)\d{2}/) || [''])[0]
 function GroupCards({ nav }) {
   const t = useT();
   const [month, setMonth] = useShownMonth();
-  const { data, loading } = useRpc('groups.list', { month });
+  const { data, loading, reload } = useRpc('groups.list', { month });
   const groups = (data || []).filter((g) => !g.archived);
   const locks = useLocks();
   const [flt, setFlt] = useState(cardFilters);
@@ -57,8 +57,18 @@ function GroupCards({ nav }) {
 
   // Set up the shown month's training days for every group, so each card can show its count.
   const ids = groups.map((g) => g.id).join(',');
+  // Every group, not only those at 0 here: right after a month switch `groups` still holds the previous month's
+  // counts (the new list is loading), so cards were left at 0 / 0. «training.ensure» does nothing for a month
+  // already set up; the list is read again when something was created.
   useEffect(() => {
-    for (const g of groups) if (!g.days_total) rpc('training.ensure', { groupId: g.id, month }).catch(() => {});
+    if (!ids) return;
+    let live = true;
+    Promise.all(ids.split(',').map((id) => rpc('training.ensure', { groupId: Number(id), month }).catch(() => null))).then(
+      (rs) => live && rs.some((r) => r?.created) && reload()
+    );
+    return () => {
+      live = false;
+    };
   }, [ids, month]);
   return (
     <>
