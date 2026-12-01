@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { monthLine } from '../monthLine.mjs';
 import { Plus, Download, Wallet, CheckCircle2, Pencil, Ban, RotateCcw, Trash2, Printer, Package, Receipt, Undo2, FileText } from 'lucide-react';
 import { useT, monthName } from '../i18n';
 import { feeShares as holidayShares, freeHalves, parseHolidays } from '../holidays';
@@ -544,19 +545,7 @@ export function studentMonthFee(fee, period, club, joinDate) {
 }
 // The part of a month (0–1) this student pays by the holidays and joining late, e.g. 0.5 for December.
 export const monthPart = (period, club, joinDate) => studentMonthFee(1000, period, club, joinDate) / 1000;
-// A monthly fee's ՀԴՄ line, the club's rule (2026-12): line 1 is always the monthly fee (30000 / 35000) × the share
-// of the month charged — holidays, an absence application, joining late, a contract mid-month (2 trainings = 0.200);
-// line 2 is the discount, if any («Զեղչ միավորի վրա 50.00 %»).
-//   charged: what the month is billed at (before a discount typed at the till); fee: the student's own whole-month
-//   fee (a discount category's fee is already lower); part: a part chosen by hand; groupFee: the group's full fee.
-// holiday: a holiday month (the club's closure in the settings) — only those go under the holiday code (85.60).
-// {} for individual students and other payments (their own line, quantity 1).
-export function monthLine({ charged, fee, paid, groupFee, part, holiday, individual }) {
-  const price = Math.max(Number(groupFee) || 0, Number(fee) || 0);
-  if (individual || !(price > 0) || !(Number(paid) > 0)) return {};
-  const share = Number(part) > 0 ? Number(part) : Number(fee) > 0 && Number(charged) > 0 ? Number(charged) / Number(fee) : 1;
-  return { part: Math.min(1, Math.round(share * 100000) / 100000), monthPrice: price, ...(holiday ? { holiday: true } : {}) };
-}
+export { monthLine };
 // A paid monthly charge's line, printed later: its saved part (while the amount still fits it), else amount ÷ fee.
 export function paidMonthLine(c, club, groupFee) {
   if (c?.kind !== 'monthly') return {};
@@ -1281,7 +1270,7 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
     ...(discount.on ? { fullPrice: fullOfMonth(p) } : {}),
     ...monthLine({
       charged: amountOf(p),
-      fee: amount,
+      fee: Math.max(Number(amount) || 0, Number(student.monthly_fee) || 0), // a typed amount below the fee is what is paid, not the fee
       paid: amountOf(p),
       groupFee,
       part: manual,
