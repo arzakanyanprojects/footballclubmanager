@@ -141,34 +141,46 @@ function createGDrive({ getCfg, setCfg, encrypt, decrypt, openUrl, keep = 30, la
     return out.filter((f) => /^fcmanager-.*\.db$/.test(f.name)).sort((a, b) => b.name.localeCompare(a.name));
   }
 
-  async function uploadNow(file) {
+  // name: a fixed file name — the file with that name in the folder is UPDATED (created only when missing),
+  // and older copies are left alone. Without name: a new file each time, then only the newest `keep` stay.
+  async function uploadNow(file, name) {
     const E = endpoints();
     const fid = await folder();
     const data = fs.readFileSync(file);
-    const start = await api('POST', `${E.upload}/files?uploadType=resumable&fields=id`, {
-      json: { name: path.basename(file), parents: [fid] },
-      headers: { 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(data.length) },
-      raw: true,
-    });
+    let existing = null;
+    if (name) {
+      const q = `'${fid}' in parents and name = '${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed = false`;
+      const found = await api('GET', `${E.api}/files?q=${encodeURIComponent(q)}&fields=files(id)&spaces=drive`);
+      existing = found.files?.[0]?.id || null;
+    }
+    const headers = { 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(data.length) };
+    const start = existing
+      ? await api('PATCH', `${E.upload}/files/${encodeURIComponent(existing)}?uploadType=resumable&fields=id`, { json: {}, headers, raw: true })
+      : await api('POST', `${E.upload}/files?uploadType=resumable&fields=id`, {
+          json: { name: name || path.basename(file), parents: [fid] },
+          headers,
+          raw: true,
+        });
     if (!start.ok) throw new DriveError(start.status === 403 ? 'GDRIVE_FULL' : 'GDRIVE_API', `HTTP ${start.status}`);
     const where = start.headers.get('location');
     if (!where) throw new DriveError('GDRIVE_API', 'no upload address');
     const put = await fetch(where, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: data });
     if (!put.ok) throw new DriveError(put.status === 403 ? 'GDRIVE_FULL' : 'GDRIVE_API', `upload HTTP ${put.status}`);
+    if (name) return;
     // Keep only the newest copies in Drive too.
     const files = await listFiles();
     for (const f of files.slice(keep)) await api('DELETE', `${E.api}/files/${encodeURIComponent(f.id)}`).catch(() => {});
   }
 
   // Queued: one upload at a time, in order. Never throws (the result is kept in the status).
-  function upload(file, { force = false } = {}) {
+  function upload(file, { force = false, name = null } = {}) {
     if (!force && !cfg().enabled) return Promise.resolve(false);
     if (!refreshToken() || !configured()) return Promise.resolve(false);
     queue = queue.then(async () => {
       busy = true;
       try {
-        await uploadNow(file);
-        setCfg({ lastAt: new Date().toISOString(), lastFile: path.basename(file), lastError: null });
+        await uploadNow(file, name);
+        setCfg({ lastAt: new Date().toISOString(), lastFile: name || path.basename(file), lastError: null });
         return true;
       } catch (err) {
         console.error('[gdrive] upload failed:', err.message);

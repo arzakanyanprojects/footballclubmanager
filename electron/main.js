@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Tray, Menu, nativeImage, safeStorage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Tray, Menu, nativeImage, safeStorage, clipboard, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -19,6 +19,7 @@ const escpos = require('./escpos');
 // This app window, for edit locks (one person on two computers is two editors).
 const INSTANCE_ID = crypto.randomBytes(8).toString('hex');
 const { createGDrive } = require('./gdrive');
+const { createBackups, copyReplace } = require('./backups');
 const { createConfigStore } = require('./configStore');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
@@ -26,6 +27,8 @@ if (process.env.FC_USER_DATA) app.setPath('userData', process.env.FC_USER_DATA);
 
 const DEFAULT_PORT = 47800;
 const BACKUPS_KEPT = 30;
+const CLOUD_EVERY_MS = 30 * 60 * 1000;
+const CLOUD_NAME = 'fcmanager-latest.db';
 
 let win = null;
 let tray = null;
@@ -38,6 +41,9 @@ let host = null;
 let remote = null;
 let dataVersion = 0;
 let backupTimer = null;
+let cloudTimer = null;
+let cloudFirstTimer = null;
+let backups = null; // power-safe backups (host only)
 let notifier = null;
 const notifyCfg = () => notify.merge(notify.DEFAULTS, config.notify);
 
@@ -117,6 +123,12 @@ function sendStatus() {
 
 function stopBackend() {
   clearInterval(backupTimer);
+  clearInterval(cloudTimer);
+  clearTimeout(cloudFirstTimer);
+  try {
+    backups?.stop(); // writes a pending daily file before the database closes
+  } catch {}
+  backups = null;
   notifier?.stop();
   notifier = null;
   host?.close();
@@ -136,9 +148,11 @@ async function startBackend() {
     keepAccessKey();
     fs.mkdirSync(dataDir(), { recursive: true });
     db = openDatabase(dbFile());
+    backups = createBackups({ getDb: () => db, dir: backupDir() });
     service = createService(db, {
       onWrite: () => {
         dataVersion++;
+        backups?.markChanged();
         notifyChanged();
         notifier?.sendNow(); // receipts / alerts go out right away
       },
@@ -167,8 +181,22 @@ async function startBackend() {
       }
     }
     service.ensureMonthlyCharges();
-    autoBackup();
-    backupTimer = setInterval(autoBackup, 60 * 60 * 1000);
+    try {
+      backups.writeDaily();
+      backups.prune();
+    } catch (err) {
+      console.error('[backup] failed:', err.message);
+    }
+    backupTimer = setInterval(() => {
+      try {
+        backups?.hourly();
+        backups?.prune();
+      } catch (err) {
+        console.error('[backup] hourly failed:', err.message);
+      }
+    }, 60 * 60 * 1000);
+    cloudTimer = setInterval(() => cloudSync(), CLOUD_EVERY_MS);
+    cloudFirstTimer = setTimeout(() => cloudSync(), 60 * 1000);
     try {
       host = await network.startHost({
         service,
@@ -198,21 +226,22 @@ async function startBackend() {
 // ------------------------------------------------------------------ backups (host only)
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
-function createBackup(label = 'manual', { drive = true } = {}) {
-  if (!db) throw new Error('Backups are made on the host PC');
-  fs.mkdirSync(backupDir(), { recursive: true });
+// A manual or before-restore backup (atomic; the cloud copies are made separately, every 30 minutes).
+function createBackup(label = 'manual') {
+  if (!db || !backups) throw new Error('Backups are made on the host PC');
   const file = path.join(backupDir(), `fcmanager-${stamp()}-${label}.db`);
-  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-  cloudCopy(file);
-  if (drive) gdrive.upload(file);
+  backups.snapshot(file);
+  backups.prune();
   return file;
 }
 
 // ------------------------------------------------------------------ OneDrive copy of backups
-// Backups are copied into the OneDrive folder on this PC; the OneDrive app uploads them to the cloud.
+// One file, fcmanager-latest.db, is copied into the OneDrive folder on this PC (replacing the previous copy);
+// the OneDrive app uploads it to the cloud. Older files the user keeps in that folder are never deleted.
 const oneDriveRoot = () => process.env.OneDriveCommercial || process.env.OneDriveConsumer || process.env.OneDrive || '';
 const defaultCloudFolder = () => (oneDriveRoot() ? path.join(oneDriveRoot(), 'FC Manager Backups') : '');
 const cloudFolder = () => config.cloud?.folder || defaultCloudFolder();
+const cloudFile = () => (cloudFolder() ? path.join(cloudFolder(), CLOUD_NAME) : '');
 
 function cloudCopy(file) {
   const c = config.cloud || {};
@@ -221,15 +250,8 @@ function cloudCopy(file) {
     const folder = cloudFolder();
     if (!folder) throw Object.assign(new Error('NO_ONEDRIVE'), { code: 'NO_ONEDRIVE' });
     fs.mkdirSync(folder, { recursive: true });
-    fs.copyFileSync(file, path.join(folder, path.basename(file)));
-    // Keep only the newest copies there too (file names start with the date, so name order is time order).
-    fs.readdirSync(folder)
-      .filter((f) => /^fcmanager-.*\.db$/.test(f))
-      .sort()
-      .reverse()
-      .slice(BACKUPS_KEPT)
-      .forEach((f) => fs.rmSync(path.join(folder, f), { force: true }));
-    config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: path.basename(file), lastError: null };
+    copyReplace(file, path.join(folder, CLOUD_NAME));
+    config.cloud = { ...c, lastAt: new Date().toISOString(), lastFile: CLOUD_NAME, lastError: null };
   } catch (err) {
     console.error('[backup] OneDrive copy failed:', err.message);
     config.cloud = { ...c, lastError: err.code === 'NO_ONEDRIVE' ? 'NO_ONEDRIVE' : err.message };
@@ -237,6 +259,26 @@ function cloudCopy(file) {
   saveConfig();
 }
 
+// Every 30 minutes (and once after start, and when a copy is turned on): the newest daily file goes to OneDrive and
+// Google Drive, replacing the previous copy — only when something changed, or the copy is missing / the last try failed.
+// only: 'cloud' | 'gdrive' limits it to one target (used when that one is turned on).
+function cloudSync({ only = null } = {}) {
+  if (!db || !backups) return;
+  try {
+    const od = config.cloud?.enabled && only !== 'gdrive';
+    const gd = config.gdrive?.enabled && only !== 'cloud';
+    if (!od && !gd) return;
+    const changed = backups.takeCloudChange();
+    const needOd = od && (changed || !!only || !!config.cloud.lastError || !cloudFile() || !fs.existsSync(cloudFile()));
+    const needGd = gd && (changed || !!only || !!config.gdrive.lastError || !config.gdrive.lastAt);
+    if (!needOd && !needGd) return;
+    const file = backups.latest();
+    if (needOd) cloudCopy(file);
+    if (needGd) gdrive.upload(file, { name: CLOUD_NAME });
+  } catch (err) {
+    console.error('[backup] cloud copy failed:', err.message);
+  }
+}
 // ------------------------------------------------------------------ Google Drive copy of backups
 const gdrive = createGDrive({
   getCfg: () => config.gdrive,
@@ -269,22 +311,6 @@ function listBackups() {
       .sort((a, b) => b.at.localeCompare(a.at));
   } catch {
     return [];
-  }
-}
-
-function autoBackup() {
-  if (!db) return;
-  const today = new Date().toISOString().slice(0, 10);
-  const backups = listBackups();
-  if (backups.some((b) => b.name.includes('-auto') && b.at.slice(0, 10) === today)) return;
-  try {
-    createBackup('auto');
-    listBackups()
-      .filter((b) => b.name.includes('-auto'))
-      .slice(BACKUPS_KEPT)
-      .forEach((b) => fs.rmSync(b.path, { force: true }));
-  } catch (err) {
-    console.error('[backup] failed:', err.message);
   }
 }
 
@@ -723,12 +749,8 @@ function registerIpc() {
     const was = !!config.cloud?.enabled;
     config.cloud = { ...config.cloud, ...patch };
     saveConfig();
-    // Turning it on: send the newest backup right away (or make one).
-    if (!was && config.cloud.enabled && db) {
-      const latest = listBackups()[0];
-      if (latest) cloudCopy(latest.path);
-      else createBackup('manual');
-    }
+    // Turning it on: send the latest copy right away.
+    if (!was && config.cloud.enabled && db) cloudSync({ only: 'cloud' });
     return appState();
   });
   handle('backup:cloudPick', async () => {
@@ -785,12 +807,8 @@ function registerIpc() {
       const was = !!config.gdrive?.enabled;
       config.gdrive = { ...(config.gdrive || {}), ...next };
       saveConfig();
-      // Turning it on: send the newest backup right away (or make one).
-      if (!was && config.gdrive.enabled && db) {
-        const latest = listBackups()[0];
-        if (latest) gdrive.upload(latest.path);
-        else createBackup('manual');
-      }
+      // Turning it on: send the latest copy right away.
+      if (!was && config.gdrive.enabled && db) cloudSync({ only: 'gdrive' });
       notifyGdrive();
       return gdrive.status();
     })
@@ -800,7 +818,7 @@ function registerIpc() {
   // A fresh backup, sent now (also when automatic sending is off).
   handle('gdrive:uploadNow', () =>
     gdriveCall(async () => {
-      const file = createBackup('manual', { drive: false });
+      const file = createBackup('manual');
       await gdrive.upload(file, { force: true });
       if (config.gdrive?.lastError) throw Object.assign(new Error(config.gdrive.lastError), { code: /^GDRIVE_/.test(config.gdrive.lastError) ? config.gdrive.lastError : 'GDRIVE_API' });
       return gdrive.status();
