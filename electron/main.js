@@ -90,8 +90,7 @@ function configDefaults() {
 function loadConfig() {
   const { config: cfg, recovered } = configStore().load();
   if (recovered.length) {
-    logger.warn('config', 'recovered after a broken config.json', recovered.join(', '));
-    configRecovered = recovered;
+    configRecovered = recovered; // reported in whenReady (the logger needs the loaded config)
   }
   return cfg;
 }
@@ -184,10 +183,16 @@ async function startBackend() {
     // After a power cut: check the database before anything else touches it (the check is not repeated on a restore).
     if (lastStop && lastStop.dbCheck === null) {
       lastStop.dbCheck = checkIntegrity(db);
-      if (lastStop.dbCheck !== 'ok') dbDamaged = true;
+      if (lastStop.dbCheck !== 'ok') {
+        dbDamaged = true;
+        logger.error('db', 'Integrity check failed', String(lastStop.dbCheck).slice(0, 300));
+      }
     } else if (verifyNext) {
       verifyNext = false;
-      if (checkIntegrity(db) !== 'ok') dbDamaged = true;
+      if (checkIntegrity(db) !== 'ok') {
+        dbDamaged = true;
+        logger.error('db', 'Integrity check failed');
+      }
     }
     backups = createBackups({ getDb: () => db, dir: backupDir(), blocked: () => dbDamaged });
     service = createService(db, {
@@ -309,7 +314,8 @@ function startTelemetry(role) {
       makeQueue: () => {
         if (role === 'host' && db && !dbDamaged) return createDbQueue(db);
         fs.mkdirSync(dataDir(), { recursive: true });
-        return createFileQueue(path.join(dataDir(), 'telemetry-queue.json'), { debounceMs: 1000 });
+        // Rewritten as a whole: small caps, a long debounce (flushed on quit), no .bak copy on every write (still atomic).
+        return createFileQueue(path.join(dataDir(), 'telemetry-queue.json'), { debounceMs: 5000, maxRows: 1000, maxBytes: 1024 * 1024, backup: false });
       },
       // The queue of the other kind (a PC that was a host before / the database queue after a switch) is not kept.
       clearOtherQueue: () => {
@@ -1521,7 +1527,10 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     config = loadConfig();
-    if (configRecovered) saveConfig(); // don't leave the broken / missing file on disk until the next save
+    if (configRecovered) {
+      logger.warn('config', 'recovered after a broken config.json', configRecovered.join(', '));
+      saveConfig(); // don't leave the broken / missing file on disk until the next save
+    }
     authToken = config.authToken || null;
     // A marker left by the previous run = it did not end with a clean quit.
     lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));
@@ -1535,6 +1544,7 @@ if (!app.requestSingleInstanceLock()) {
         dbDamaged = true;
         if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = `${err.message}`.slice(0, 300);
       }
+      logger.error('db', 'Could not open the database', err);
       if (config.mode === 'host') startTelemetry('host'); // the most important failure to report (a file queue: the database is not touched)
       dialog.showErrorBox('FC Manager', `Could not open the database:\n${err.message}`);
     }

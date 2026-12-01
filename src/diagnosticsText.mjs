@@ -9,7 +9,8 @@ export function mapDiagnosticsError(code) {
   if (m && Number(m[1]) >= 500) return 'diag.errServer';
   if (m && Number(m[1]) >= 400) return 'diag.errRejected';
   if (s === 'REFUSED' || s === 'BAD_REPLY') return 'diag.errRejected';
-  if (s === 'TIMEOUT') return 'diag.errSlow';
+  if (s === 'REMOVED' || s === 'ROLE_CHANGE') return 'diag.errPaused'; // the sender pauses 24 h
+  // 'NETWORK' (unreachable / too slow / aborted) and anything unknown: the generic text
   return 'diag.errGeneric';
 }
 

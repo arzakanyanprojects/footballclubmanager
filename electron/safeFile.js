@@ -52,9 +52,10 @@ function readJsonSafe(file) {
 }
 
 // space: JSON indentation (2 for human-edited config files, 0 for compact machine files).
-function writeJsonSafe(file, obj, space = 2) {
+// backup: false skips the «.bak» copy (a frequently rewritten machine file: the write is still atomic via tmp + rename).
+function writeJsonSafe(file, obj, space = 2, { backup = true } = {}) {
   // Keep the current version as the backup — only when it is good, so a broken file never replaces a good backup.
-  try {
+  if (backup) try {
     const cur = fs.readFileSync(file, 'utf8');
     parseObject(cur);
     writeFileAtomic(file + '.bak', cur);

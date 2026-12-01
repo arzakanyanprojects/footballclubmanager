@@ -471,3 +471,78 @@ test('createRemote reads pcId per call when given a function (and still takes a 
   } finally { r1.stop(); r2.stop(); s.close(); }
   assert.ok(seen.includes('pc-A') && seen.includes('pc-B') && seen.includes('plain'), JSON.stringify(seen));
 });
+
+// ---------------------------------------------------------------- pre-start buffer, env override, file queue cost
+const quiet = (fn) => { const o = console.error; console.error = () => {}; try { return fn(); } finally { console.error = o; } };
+
+test('events logged before start arrive after start: in order, scrubbed, at most 20 (oldest dropped)', () => {
+  const rows = [];
+  const { t, ctx } = make({ config: { pcId: 'p', telemetry: { enabled: true, installSecret: 'S'.repeat(40) } }, ctx: { makeQueue: () => ({ ...fakeQueue(), push: (...a) => rows.push(a) }) } });
+  quiet(() => {
+    for (let i = 0; i < 25; i++) t.logger.error('db', `Failure ${String.fromCharCode(97 + i)}`, new Error(i === 24 ? 'mail me@example.com' : 'x'));
+  });
+  assert.strictEqual(rows.length, 0, 'nothing queued yet');
+  t.start(ctx);
+  const ev = rows.filter((r) => r[0] === 'event');
+  assert.strictEqual(ev.length, 20);
+  assert.strictEqual(ev[0][1].message, 'Failure f');
+  assert.strictEqual(ev[19][1].message, 'Failure y');
+  assert.ok(!/me@example\.com/.test(JSON.stringify(ev)));
+});
+
+test('nothing is buffered while diagnostics are off or the URL is empty; an off start discards the buffer', () => {
+  const off = make({ config: { pcId: 'p', telemetry: { enabled: false, installSecret: 'S'.repeat(40) } } });
+  quiet(() => off.t.logger.error('a', 'b'));
+  const rows = [];
+  off.ctx.makeQueue = () => ({ ...fakeQueue(), push: (...a) => rows.push(a) });
+  off.t.start(off.ctx);
+  assert.strictEqual(rows.length, 0);
+
+  const noUrl = make({ deps: { url: '' } });
+  quiet(() => { for (let i = 0; i < 100; i++) noUrl.t.logger.error('a', `m${i}`); });
+  const r2 = [];
+  noUrl.ctx.makeQueue = () => ({ ...fakeQueue(), push: (...a) => r2.push(a) });
+  noUrl.t.start(noUrl.ctx);
+  assert.strictEqual(r2.length, 0);
+});
+
+test('buffer stays bounded even if telemetry never starts', () => {
+  const { t, ctx } = make({ config: { pcId: 'p', telemetry: { enabled: true, installSecret: 'S'.repeat(40) } } });
+  const rows = [];
+  quiet(() => { for (let i = 0; i < 500; i++) t.logger.error('a', `m${i}`); });
+  ctx.makeQueue = () => ({ ...fakeQueue(), push: (...a) => rows.push(a) });
+  t.start(ctx);
+  assert.ok(rows.filter((r) => r[0] === 'event').length <= 20);
+});
+
+test('FC_TELEMETRY_URL counts only in an app that is not installed', () => {
+  const cfg = require('../electron/telemetry/config');
+  const env = { FC_TELEMETRY_URL: 'http://127.0.0.1:1' };
+  assert.strictEqual(cfg.resolveUrl(true, env), cfg.TELEMETRY_URL);
+  assert.strictEqual(cfg.resolveUrl(false, env), 'http://127.0.0.1:1');
+  assert.strictEqual(cfg.resolveUrl(false, {}), cfg.TELEMETRY_URL);
+});
+
+test('file queue: caps hold, an error storm causes few writes, no .bak churn, still atomic', () => {
+  const fs2 = require('fs');
+  const os2 = require('os');
+  const path2 = require('path');
+  const { createFileQueue } = require('../electron/telemetry/queue');
+  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'fcm-fq-'));
+  const file = path2.join(dir, 'q.json');
+  const timersList = [];
+  try {
+    const q = createFileQueue(file, { debounceMs: 5000, maxRows: 1000, maxBytes: 1024 * 1024, backup: false, setTimer: (fn) => { timersList.push(fn); return fn; }, clearTimer: () => {} });
+    for (let i = 0; i < 1500; i++) q.push('event', { n: i, pad: 'x'.repeat(50) }, 'error');
+    assert.ok(q.size().rows <= 1000);
+    assert.ok(q.size().bytes <= 1024 * 1024);
+    assert.strictEqual(timersList.length, 1, 'one pending write for the whole storm');
+    assert.strictEqual(fs2.existsSync(file), false, 'nothing written until the debounce fires');
+    timersList[0]();
+    assert.ok(fs2.existsSync(file));
+    q.push('event', { n: 'again' }, 'error');
+    q.flush();
+    assert.strictEqual(fs2.existsSync(file + '.bak'), false);
+    assert.strictEqual(fs2.existsSync(file + '.tmp'), false);
+  } finally { fs2.rmSync(dir, { recursive: true, force: true }); }
+});

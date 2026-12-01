@@ -401,7 +401,7 @@ function DiagnosticsSettings() {
         toast.error(msg === key ? t('error.INTERNAL') : msg);
       } else if (r && typeof r === 'object') setD(r);
     } catch {
-      toast.error(t('error.FORBIDDEN'));
+      toast.error(t('error.INTERNAL'));
     } finally {
       setBusy(false);
     }

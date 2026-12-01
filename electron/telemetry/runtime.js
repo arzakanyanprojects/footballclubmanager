@@ -34,7 +34,7 @@ function installCrashHooks(proc, logger) {
 function createTelemetry(deps = {}) {
   const {
     appVersion = null, dev = false, getConfig, saveConfig,
-    url = defaults.TELEMETRY_URL,
+    url = defaults.resolveUrl(!dev),
     startDelayMs = 10000,
     stopBudgetMs = 500,
     now = Date.now,
@@ -58,8 +58,16 @@ function createTelemetry(deps = {}) {
   // The logger lives for the whole run (crashes before the backend is up still print); it queues only while a
   // queue is attached and diagnostics are on.
   let ctx = null; // { role, queue, ...hooks } while a backend is running
+  // Before the queue exists (startup failures: the database cannot open ...) events wait in a small buffer. They were already
+  // scrubbed / limited by the logger, and the logger queues nothing at all while diagnostics are off or the URL is empty.
+  const prestart = [];
   const queueProxy = {
-    push: (...a) => (ctx && ctx.queue ? ctx.queue.push(...a) : undefined),
+    push: (...a) => {
+      if (ctx && ctx.queue) return ctx.queue.push(...a);
+      prestart.push(a);
+      while (prestart.length > defaults.PRESTART_BUFFER) prestart.shift();
+      return undefined;
+    },
   };
   const logger = lib.createLogger({ queue: queueProxy, appVersion, enabled: () => urlOn && diagnosticsOn(), dev, now });
   const tracker = lib.createClientTracker({ now });
@@ -206,10 +214,14 @@ function createTelemetry(deps = {}) {
         ctx = { ...opts, queue: opts.makeQueue() };
         try { if (typeof opts.clearOtherQueue === 'function') opts.clearOtherQueue(); } catch {}
         if (!diagnosticsOn()) {
+          prestart.length = 0;
           try { ctx.queue.clear(); } catch {} // switched off earlier but a power cut came before the queue was emptied
           return false;
         }
-        return launch();
+        const started = launch();
+        const waiting = prestart.splice(0);
+        for (const a of waiting) { try { ctx.queue.push(...a); } catch {} } // after any identity change (it empties the queue)
+        return started;
       } catch {
         ctx = null;
         sender = null;

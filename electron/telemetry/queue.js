@@ -149,6 +149,7 @@ function createFileQueue(file, opts) {
   const warnBadRow = makeWarner();
   const { maxRows, maxBytes } = capsOf(opts);
   const debounceMs = (opts && opts.debounceMs) || 0;
+  const backup = !(opts && opts.backup === false);
   const setTimer = (opts && opts.setTimer) || ((fn, ms) => { const t = setTimeout(fn, ms); if (t && t.unref) t.unref(); return t; });
   const clearTimer = (opts && opts.clearTimer) || clearTimeout;
   let rows = [];
@@ -166,7 +167,7 @@ function createFileQueue(file, opts) {
     if (timer != null) { clearTimer(timer); timer = null; }
     if (!dirty) return;
     dirty = false;
-    try { writeJsonSafe(file, { rows }, 0); } catch {}
+    try { writeJsonSafe(file, { rows }, 0, { backup }); } catch {}
   };
   const changed = () => {
     dirty = true;
