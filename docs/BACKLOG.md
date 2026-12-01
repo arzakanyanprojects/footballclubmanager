@@ -122,6 +122,76 @@ main PC, connected secondary PCs, licences, database sizes, metrics and stats.
   back it up offline, 2FA for platform logins, every licence action logged. Losing it would
   mean every club needs a new licence.
 
+### More for the admin platform (owner chose these, 2026-12-01)
+Not wanted: HDM health per club.
+
+**Releases and code**
+- **Release control:** upload a build, choose which clubs get it; try on one club first, then the
+  rest; roll a single club back to its previous version.
+- **Per-club code overview:** each club's branch, how far behind core it is, which important core
+  fixes it hasn't received yet.
+- **Remote settings per club:** turn screens/features on or off, change texts, without a new
+  build (cheaper than a code branch for small wishes). Signed by our server, applied by the app.
+
+**Talking to clubs**
+- **Support requests from the app:** «Հաղորդել խնդրի մասին» / "Report a problem" attaches a
+  screenshot and logs (no personal data); we track it (open / in progress / done) with history
+  per club.
+- **Messages shown in the app:** e.g. maintenance tonight, "what's new", to one club or all.
+- **Feature requests per club:** what each club asked for and what we charged (ties to the
+  per-club codebase and payments items).
+
+**Our business**
+- **Income and clubs at a glance:** monthly income, clubs per plan, licences expiring this month,
+  unpaid invoices, demo → paid conversion.
+- **Small client list (CRM):** owner and accountant contacts, phones, contract, notes, call
+  history. The registered contacts are also used to verify identity (password recovery below).
+- **Demo leads:** who installed a demo, how much they used it, when to call them.
+
+**Safety and health**
+- **Security events at clubs:** many failed logins, access-code changes, unknown PCs trying to
+  connect.
+- **Health of the VPS itself:** disk, CPU, HTTPS certificate expiry, and **a backup of the VPS
+  itself** to another place — it holds every club's backups, so it must not be a single point
+  of failure.
+- **Our team accounts with roles:** e.g. support can see clubs but not issue licences; every
+  action of ours logged.
+
+**Remote actions (only after the club approves)**
+- "Back up now", "collect diagnostics", "check the HDM connection" for one club.
+
+---
+
+## Password recovery
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
+
+### Today
+User passwords in the app are stored as scrypt hashes (`electron/auth.js`). An admin can set
+another user's password, but if the **only admin** (or every admin) of a club forgets the password,
+there is no way back in without editing the database by hand.
+
+### 1. A club's admin lost their password → we help from the admin platform
+- On the login screen: «Մոռացել եմ գաղտնաբառը» / "Forgot password" → the app shows a
+  **request code** (club ID + this PC + a random one-time number).
+- The club calls us / sends it. We **verify identity** using the contacts registered in the
+  client list (call the owner on the registered phone) — never just because someone asked.
+- The admin platform makes a **one-time reset code**, signed with our key, valid only for that
+  club, that PC, that user and that request, for ~30 minutes. Works by phone too (no internet
+  needed — power cuts).
+- The club enters it and sets a **new password themselves** — we never see or know any password,
+  and we cannot read their data with it.
+- Logged on both sides (who, when, which user); all other sessions of that user are logged out.
+- **Without us:** a printed recovery code shown once when the club is set up (kept by the owner)
+  can also reset the admin password.
+
+### 2. We lost the password to our own admin platform
+- 2FA on every platform login; **printed recovery codes** made at setup, kept offline.
+- At least **two platform admins** who can reset each other.
+- Last resort: a command on the VPS over SSH (key only).
+- **No password reset by email alone** — whoever gets into that email would control every
+  club's licences.
+
 ---
 
 ## Remote support (only after the club approves)
