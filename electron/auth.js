@@ -385,8 +385,19 @@ function createAuth({ all, one, run, AppError, log }) {
           (!e.action.startsWith('contract.') || can('contracts.view'))
       );
     }
-    if (method === 'training.month' && !can('payments.view')) {
-      return { ...result, students: (result.students || []).map((s) => ({ ...s, unpaid: 0, overdue: 0 })) };
+    if (method === 'training.month') {
+      // Debts only with «payments.view»; the parent's phone (printed on the forms) only with «students.personal».
+      const pay = can('payments.view');
+      const personal = can('students.personal');
+      if (pay && personal) return result;
+      return {
+        ...result,
+        students: (result.students || []).map((s) => ({
+          ...s,
+          ...(pay ? {} : { unpaid: 0, overdue: 0 }),
+          ...(personal ? {} : { parent_phone: null }),
+        })),
+      };
     }
     if ((method === 'reports.list' || method === 'reports.sheet') && !can('students.personal') && Array.isArray(result)) {
       return result.map((r) => {

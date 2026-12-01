@@ -2480,6 +2480,7 @@ function createService(db, { onWrite, getNotify } = {}) {
         ),
         students: all(
           `SELECT s.id, s.first_name, s.last_name, s.patronymic, s.status,
+                  s.parent_first_name, s.parent_last_name, s.parent_name, s.parent_phone,
                   IFNULL((SELECT SUM(amount) FROM charges c WHERE c.student_id = s.id AND c.status = 'unpaid'), 0) AS unpaid,
                   IFNULL((SELECT SUM(amount) FROM charges c
                           WHERE c.student_id = s.id AND c.status = 'unpaid' AND c.due_date < :t), 0) AS overdue
