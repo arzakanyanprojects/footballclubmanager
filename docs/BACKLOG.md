@@ -5,6 +5,40 @@ Ideas and planned work not started yet. Newest at the top. Move an item to a spe
 
 ---
 
+## Demo version (7 days)
+
+**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium (builds on the licence item)
+
+### What we want
+A demo version a new club can install and use for **7 days**, so they can try FC Manager before
+buying a licence.
+
+### Design notes
+- **A demo is a licence of type `demo`** (same signed licence as the licence item), valid 7 days.
+  Converting to paid = entering a full licence; **all data entered during the demo is kept**.
+- **Count from the server, not the PC clock.** On first run the app registers with our VPS
+  (install ID / machine ID) and the server records the start date and signs the demo licence.
+  This stops "change the Windows date" and "uninstall and install again" from restarting the 7
+  days. If there is no internet on first run, allow a short grace period, then require it.
+- **Clock checks offline:** remember the latest time seen; if the PC clock goes backwards, treat
+  the demo as expired (or ask to connect to the internet).
+- **When the 7 days end — never lose or lock away their data:** the app opens read-only (view and
+  export work, no new entries) with a screen to enter a licence or contact us. Deleting or hiding
+  data would make a club angry and lose the sale.
+- **Show the days left** in the app (e.g. top bar: «Փորձնական տարբերակ — մնաց 5 օր» / "Demo — 5
+  days left"); all new strings in hy and en.
+- **Limits during the demo (to decide):**
+  - **HDM fiscal receipts:** a demo should probably not print real fiscal receipts (they go to
+    the tax system) — test mode only, or blocked;
+  - VPS backups, notifications, updates — allowed or not during the demo;
+  - max number of PCs / students.
+- **Optional:** a "load sample data" button (made-up groups, students, payments) so the demo looks
+  alive before the club enters its own data.
+- **We see demos on the server:** who installed, when it expires, whether they used it (from the
+  log/heartbeat item) — so we know whom to call before the 7 days end.
+
+---
+
 ## A separate codebase per club (tenant) on our server
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per club
