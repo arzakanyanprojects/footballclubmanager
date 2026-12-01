@@ -2833,14 +2833,32 @@ function createService(db, { onWrite, getNotify } = {}) {
              GROUP BY g.id ORDER BY g.name IS NULL, g.name COLLATE NOCASE`,
             { month, gid }
           );
-        case 'discounts':
-          return all(
-            `SELECT ${student} AS student, g.name AS group_name, s.category, s.monthly_fee, s.status, (SELECT group_concat(n.text, char(10)) FROM (SELECT text FROM student_notes WHERE student_id = s.id ORDER BY id) n) AS notes,
-                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid') AS paid_total
+        // With each student's payments in from – to: the day, the amount, how it was paid and what for.
+        case 'discounts': {
+          const discounted = `(s.category IS NOT NULL OR s.monthly_fee = 0) ${groupFilter}`;
+          const rows = all(
+            `SELECT s.id AS sid, ${student} AS student, g.name AS group_name, s.category, s.monthly_fee, s.status, (SELECT group_concat(n.text, char(10)) FROM (SELECT text FROM student_notes WHERE student_id = s.id ORDER BY id) n) AS notes,
+                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid') AS paid_total,
+                    (SELECT IFNULL(SUM(amount), 0) FROM charges c WHERE c.student_id = s.id AND c.status = 'paid'
+                       AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt) AS paid_in_range
              FROM students s LEFT JOIN groups g ON g.id = s.group_id
-             WHERE (s.category IS NOT NULL OR s.monthly_fee = 0) ${groupFilter} ${byGroup}`,
-            { gid }
+             WHERE ${discounted} ${byGroup}`,
+            { gid, f, tt }
           );
+          const pays = all(
+            `SELECT c.student_id, c.paid_at, c.amount, c.method, c.kind, c.period, c.description, c.quantity
+             FROM charges c JOIN students s ON s.id = c.student_id
+             WHERE c.status = 'paid' AND substr(c.paid_at, 1, 10) BETWEEN :f AND :tt AND ${discounted}
+             ORDER BY c.paid_at, c.id`,
+            { gid, f, tt }
+          );
+          const byStudent = new Map();
+          for (const p of pays) {
+            if (!byStudent.has(p.student_id)) byStudent.set(p.student_id, []);
+            byStudent.get(p.student_id).push(p);
+          }
+          return rows.map(({ sid, ...r }) => ({ ...r, payments: byStudent.get(sid) || [] }));
+        }
         case 'attendance':
           return all(
             `SELECT ${student} AS student, g.name AS group_name,
