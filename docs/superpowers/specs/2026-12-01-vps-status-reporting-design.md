@@ -109,9 +109,32 @@ Internet ──443──▶ Caddy (HTTPS, auto certificate)
 2. The server answers with a random **PC token** (32 bytes). The PC stores it (config, power-safe).
    Only a hash of the token is kept on the server.
 3. The new club/PC appears in the panel as **"new — not approved"**. Data from unapproved PCs is
-   stored but marked, and doesn't trigger alerts. Ashot approves and names the club once ("Pyunik");
-   later PCs of the same `clubHostId` join that club automatically (approval per club, not per PC).
+   stored but marked, and doesn't trigger alerts. Ashot approves and names the club once ("Pyunik").
 4. Every later call carries `Authorization: Bearer <PC token>`.
+
+**Joining a club needs proof, not just the `hostId`** (the repo is public and `hostId` is visible
+on the LAN `/ping` without the access key):
+- When the **main PC** registers, the server also returns a random **club join secret**
+  (stored hashed on the server, power-safe in the host's config).
+- A **secondary PC** gets the join secret from the host over the existing LAN connection,
+  on a route that requires the access key (like every other non-`/ping` route), and sends it with
+  `/v1/register`. A matching secret → the PC joins the club automatically.
+- A PC that claims a `clubHostId` without the right secret is accepted only as a separate
+  **"unknown PC — not approved"** entry: no alerts, never merged into the club until approved by hand.
+- A second main PC claiming an already-approved club's `hostId` → also "not approved", flagged.
+
+**When the server rejects a token (HTTP 401):**
+- The PC registers again **with the same `pcId`** (and, on clients, the join secret). The server
+  matches the `pcId` and gives the old record back — no duplicate PC rows.
+- A club or PC **deleted** in the panel is remembered as **"removed"** (its `pcId` / `hostId`):
+  new registrations from it are rejected quietly (HTTP 403 → the app stops sending for 24 h,
+  then tries once again). The panel can "restore" a removed club.
+- Auto-deleted unapproved entries (30 days) are simply forgotten; if the PC is still running it
+  comes back as "new".
+- If the server lost its data: PCs re-register and clubs appear as "new" again; Ashot approves
+  them once more. Acceptable for step 1.
+- A PC that lost its config gets a new `pcId` and shows as a new PC of its club (old row goes grey
+  and can be deleted in the panel).
 
 Protection against garbage: registration is rate-limited per IP (e.g. 10/hour), message bodies are
 size-capped (e.g. 64 KB), unknown fields are dropped, unapproved clubs are auto-deleted after 30 days.
@@ -243,6 +266,14 @@ Each alert is sent once per problem (not every minute) and logged in the panel.
 - Technical data only in step 1 (no usage counts).
 - Approval per club in the panel before alerts start.
 - Panel in English first.
+- Joining a club needs the club join secret (handed host → client over the access-key LAN route);
+  re-registration keeps the same `pcId`; deleted clubs/PCs are remembered as "removed" (7.2).
+- **Order of work:** server + domain + HTTPS go live **first**; the app release that turns
+  reporting on is built only after `api.<domain>` answers. The server address stays a constant
+  in the app.
+- New app code needed (found by the review): the host must record its LAN clients (`pcId`,
+  name, version, last seen — sent with each LAN call), and `backups.js` must record the last
+  successful backup time and last error.
 
 ## 10. Needed from the owner before deploy
 
