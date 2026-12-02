@@ -419,8 +419,6 @@ function DiagnosticsSettings() {
             <span className="strong">{t('diag.send')}</span>
           </label>
         </Field>
-        <div className="small muted">{t('diag.sends')}</div>
-        <div className="small muted">{t('diag.never')}</div>
         {d.enabled && (
           <dl className="kv">
             <dt>{t('diag.lastSent')}</dt>
