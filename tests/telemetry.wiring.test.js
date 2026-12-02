@@ -518,6 +518,7 @@ test('buffer stays bounded even if telemetry never starts', () => {
 test('FC_TELEMETRY_URL counts only in an app that is not installed', () => {
   const cfg = require('../electron/telemetry/config');
   const env = { FC_TELEMETRY_URL: 'http://127.0.0.1:1' };
+  assert.strictEqual(cfg.TELEMETRY_URL, 'https://api.cortixsoft.com');
   assert.strictEqual(cfg.resolveUrl(true, env), cfg.TELEMETRY_URL);
   assert.strictEqual(cfg.resolveUrl(false, env), 'http://127.0.0.1:1');
   assert.strictEqual(cfg.resolveUrl(false, {}), cfg.TELEMETRY_URL);

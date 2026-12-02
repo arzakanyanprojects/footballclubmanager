@@ -1,6 +1,6 @@
-// Telemetry settings. While the server address is empty (no domain yet) telemetry stays off silently.
+// Telemetry settings. An empty server address (tests, or a build without one) keeps telemetry off silently.
 module.exports = {
-  TELEMETRY_URL: '', // later: 'https://api.<domain>'
+  TELEMETRY_URL: 'https://api.cortixsoft.com', // club apps use only /v1/*; https only (http just for 127.0.0.1 / localhost)
   FILE_MAX_ROWS: 1000, // the secondary PC's file queue is rewritten as a whole: smaller caps
   FILE_MAX_BYTES: 1024 * 1024,
   FILE_DEBOUNCE_MS: 5000,
