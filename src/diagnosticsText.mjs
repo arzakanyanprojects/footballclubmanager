@@ -27,9 +27,11 @@ export function formatSentAt(ms) {
 // Everything the section shows below the switch, as locale keys / ready text.
 export function diagnosticsStatus(d) {
   const x = d && typeof d === 'object' ? d : {};
+  const errorKey = mapDiagnosticsError(x.lastError);
   return {
     lastSent: formatSentAt(x.lastSentAt),
-    waiting: !!x.waiting,
-    errorKey: mapDiagnosticsError(x.lastError),
+    // A paused PC (24 h) shows only the paused text, not «will try again shortly».
+    waiting: !!x.waiting && errorKey !== 'diag.errPaused',
+    errorKey,
   };
 }

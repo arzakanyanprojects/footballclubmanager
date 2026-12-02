@@ -14,6 +14,14 @@ test('mapDiagnosticsError maps codes to friendly keys, never raw text', async ()
   assert.strictEqual(mapDiagnosticsError('ECONNREFUSED https://x.example/?token=abc'), 'diag.errGeneric');
 });
 
+test('a paused sender does not show the «will try again shortly» line', async () => {
+  const { diagnosticsStatus } = await import('../src/diagnosticsText.mjs');
+  assert.strictEqual(diagnosticsStatus({ lastError: 'REMOVED', waiting: true }).waiting, false);
+  assert.strictEqual(diagnosticsStatus({ lastError: 'ROLE_CHANGE', waiting: true }).waiting, false);
+  assert.strictEqual(diagnosticsStatus({ lastError: 'REMOVED', waiting: true }).errorKey, 'diag.errPaused');
+  assert.strictEqual(diagnosticsStatus({ lastError: 'HTTP 503', waiting: true }).waiting, true);
+});
+
 test('formatSentAt / diagnosticsStatus', async () => {
   const { formatSentAt, diagnosticsStatus } = await import('../src/diagnosticsText.mjs');
   assert.strictEqual(formatSentAt(null), null);
