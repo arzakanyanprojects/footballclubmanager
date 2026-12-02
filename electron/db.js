@@ -553,6 +553,16 @@ const MIGRATIONS = [
   // v42: «Միակողմանի դադարեցում» — the club closed the student's contract on its own side (e.g. not paying
   // and not attending). 1 only while the student stays terminated.
   `ALTER TABLE students ADD COLUMN unilateral INTEGER NOT NULL DEFAULT 0;`,
+  // v43: messages waiting to be sent to our status server (diagnostics). Rows are deleted only after the server
+  // confirmed them, so a power cut between send and confirm just means a resend.
+  `CREATE TABLE telemetry_queue (
+     id INTEGER PRIMARY KEY,
+     uuid TEXT UNIQUE NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('status', 'event')),
+     level TEXT,
+     body TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );`,
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

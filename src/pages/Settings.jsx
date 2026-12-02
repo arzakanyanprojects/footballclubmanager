@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Database, Printer, Plus, Workflow } from 'lucide-react';
+import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Workflow } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { useT, monthName } from '../i18n';
 import { feeShares, parseHolidays } from '../holidays';
@@ -14,6 +14,7 @@ import ActivityLog from '../components/ActivityLog';
 import { useEditLock } from '../components/Locks';
 import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, useConfirm, useToast } from '../components/ui';
 import { INDIVIDUAL_SERVICES } from './Individual';
+import { diagnosticsStatus } from '../diagnosticsText.mjs';
 
 export default function Settings({ route, nav, appState, setAppState }) {
   const t = useT();
@@ -345,6 +346,7 @@ function PcSettings({ appState, setAppState }) {
         <UpdateSettings />
       </div>
     </div>
+    <DiagnosticsSettings />
     {auth.can('settings.hdm') && <div className="card settings-section">
       <div className="card-head">
         <Printer size={17} />
@@ -355,6 +357,85 @@ function PcSettings({ appState, setAppState }) {
       </div>
     </div>}
     </>
+  );
+}
+
+// «Ախտորոշում»: the switch for sending anonymous technical status to the developer + what happens with it.
+// Shown only when a server is configured (available); the status is re-read every 10 s while the tab is open.
+function DiagnosticsSettings() {
+  const t = useT();
+  const toast = useToast();
+  const canEdit = useAuth().can('settings.network');
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const gen = useRef(0); // bumped by every toggle: a poll that was in flight before it is stale and ignored
+  useEffect(() => {
+    let alive = true;
+    let timer = null;
+    // The next poll is scheduled only after this one finished (no overlapping calls).
+    const load = async () => {
+      const mine = gen.current;
+      try {
+        const r = await window.fc.diagnostics.get();
+        if (alive && mine === gen.current && r && typeof r === 'object' && r.ok !== false) setD(r);
+      } catch {}
+      if (alive) timer = setTimeout(load, 10000);
+    };
+    load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, []);
+  if (!d || !d.available) return null;
+  const st = diagnosticsStatus(d);
+  const toggle = async (enabled) => {
+    gen.current++;
+    setBusy(true);
+    try {
+      const r = await window.fc.diagnostics.set({ enabled });
+      gen.current++;
+      if (r && r.ok === false) {
+        const key = `error.${r.error || 'FORBIDDEN'}`;
+        const msg = t(key);
+        toast.error(msg === key ? t('error.INTERNAL') : msg);
+      } else if (r && typeof r === 'object') setD(r);
+    } catch {
+      toast.error(t('error.INTERNAL'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card settings-section">
+      <div className="card-head">
+        <Activity size={17} />
+        <h3>{t('diag.title')}</h3>
+      </div>
+      <div className="card-pad">
+        <Field hint={canEdit ? undefined : t('diag.noPermission')}>
+          <label className="check">
+            <input type="checkbox" checked={!!d.enabled} disabled={!canEdit || busy} onChange={(e) => toggle(e.target.checked)} />
+            <span className="strong">{t('diag.send')}</span>
+          </label>
+        </Field>
+        <div className="small muted">{t('diag.sends')}</div>
+        <div className="small muted">{t('diag.never')}</div>
+        {d.enabled && (
+          <dl className="kv">
+            <dt>{t('diag.lastSent')}</dt>
+            <dd>{st.lastSent || t('diag.lastNever')}</dd>
+            {st.errorKey && (
+              <>
+                <dt>{t('diag.lastError')}</dt>
+                <dd>{t(st.errorKey)}</dd>
+              </>
+            )}
+          </dl>
+        )}
+        {d.enabled && st.waiting && <div className="small muted">{t('diag.waiting')}</div>}
+      </div>
+    </div>
   );
 }
 

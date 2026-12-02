@@ -6,7 +6,9 @@
 // Daily, hourly and the old «-auto» files are deleted after keepDays days.
 const fs = require('fs');
 const path = require('path');
+const { writeJsonSafe, readJsonSafe } = require('./safeFile');
 
+const NOT_HOST = 'Backups are made on the host PC';
 const DEBOUNCE_MS = 15 * 1000;
 const KEEP_MANUAL = 30;
 const KEEP_DAILY = 30;
@@ -60,10 +62,51 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
   let changedHourly = true;
   let changedCloud = true;
 
+  // Last success / failure of the local and cloud copies, kept in «backup-status.json» (power-safe) for the
+  // monitoring status. Never throws: a status that cannot be written must not fail a backup.
+  const statusFile = path.join(dir, 'backup-status.json');
+  let state = null;
+  const loadState = () => {
+    if (state) return state;
+    const d = readJsonSafe(statusFile).data || {};
+    const num = (v) => (Number.isFinite(v) ? v : null);
+    const txt = (v) => (typeof v === 'string' && v ? v : null);
+    state = { lastLocalAt: num(d.lastLocalAt), lastError: txt(d.lastError), lastCloudAt: num(d.lastCloudAt), lastCloudError: txt(d.lastCloudError) };
+    return state;
+  };
+  function record(patch) {
+    try {
+      state = { ...loadState(), ...patch };
+      fs.mkdirSync(dir, { recursive: true });
+      writeJsonSafe(statusFile, state, 0);
+    } catch {}
+  }
+  const errText = (err) => String(err?.code || err?.message || err).slice(0, 500);
+  const status = () => ({ ...loadState() });
+  // Called by the cloud copy code (main.js) for every target (OneDrive folder, Google Drive): lastCloudAt is the newest
+  // success of ANY target; lastCloudError is the latest failure, cleared by any later success of any target.
+  const recordCloud = (ok, err) =>
+    record(ok ? { lastCloudAt: now().getTime(), lastCloudError: null } : { lastCloudError: errText(err) });
+  // Every cloud target is switched off: nothing to report as an error any more.
+  const clearCloudError = () => {
+    if (loadState().lastCloudError) record({ lastCloudError: null });
+  };
+
   function snapshot(file) {
+    try {
+      const made = snapshotFile(file);
+      record({ lastLocalAt: now().getTime(), lastError: null });
+      return made;
+    } catch (err) {
+      if (err?.message !== NOT_HOST) record({ lastError: errText(err) });
+      throw err;
+    }
+  }
+
+  function snapshotFile(file) {
     if (blocked()) throw new Error('DB_DAMAGED');
     const db = getDb();
-    if (!db) throw new Error('Backups are made on the host PC');
+    if (!db) throw new Error(NOT_HOST);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = file + '.tmp';
     fs.rmSync(tmp, { force: true });
@@ -188,7 +231,7 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
     }
   }
 
-  return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop };
+  return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop, status, recordCloud, clearCloudError };
 }
 
 // Cloud daily copies: fcmanager-YYYY-MM-DD-cloud.db. Returns the names to delete — only names of exactly that
