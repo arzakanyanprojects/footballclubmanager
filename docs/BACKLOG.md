@@ -418,3 +418,43 @@ There is no log file and no `uncaughtException` / `unhandledRejection` handler.
   the club PC is off.
 - Read-only owner view (dashboard, debts, attendance) on the VPS.
 - Multi-club: one database file per club (see discussion 2026-12-01), VPS keeps each club apart.
+
+---
+
+## Architecture decision (2026-12-02): the club's main PC stays the source of truth
+
+**Decided by the owner.** FC Manager keeps its logic: each club's database lives on that club's **main PC**
+(works offline, drives the HDM fiscal printer, power-cut safe). Our VPS is **not** the club's live
+database. The VPS is: (1) the admin panel + monitoring of all clubs (status, errors, alerts),
+(2) the **secondary, encrypted copy** of each club's database (see "VPS: encrypted club backups"),
+(3) later licences, updates, support and payments.
+Why not "no main PC, everything on the VPS": no internet = no work and no fiscal receipts at the club
+(power cuts often take the router down), HDM printing is local to the club's network, every action
+would add ~150 ms, all clubs would stop together if the VPS fails and the owner would carry all
+clubs' children's data and uptime, and an "encrypted, we can't read it" backup design would no
+longer hold. A full cloud-hosted tier could come much later (needs a safe offline/sync story).
+
+## Remote access for club staff (VPN)
+
+**Added:** 2026-12-02 · **Status:** idea, test first · **Size:** medium
+
+Staff working remotely run the normal FC Manager app as a secondary computer connected to the
+club's main PC through a private network (WireGuard hosted on our VPS).
+- One separate WireGuard network per club (club A can never reach club B); one key per person/device;
+  a lost phone = revoke its key. Inside the tunnel the app's own protection stays (club access code,
+  user login and role permissions).
+- Admin panel later: "Add staff device" (QR / config file), "Remove device" (ties into licences).
+- Limits: the club's main PC must be on and online; about 150 ms per request through the VPS; the app
+  finds the main PC by LAN broadcast, which does not work over a VPN → add a "connect to this address"
+  setting for remote staff; the club's Windows firewall must allow the VPN network (one-time setup).
+- **First a short experiment:** a test network on the VPS + two computers → does the app work over a
+  VPN, how does it feel with the delay.
+
+## VPS as a stand-in main PC (failover)
+
+**Added:** 2026-12-02 · **Status:** idea (needs the encrypted-backup item) · **Size:** large
+
+If a club's main PC dies, start that club's latest copy on the VPS and let the club's computers connect
+to it (HTTPS) until a new main PC is set up. Needs: a headless club server reusing `service.js` +
+`network.js`, an HDM/printing path from a front-desk PC, a safe way to move back (no lost or double
+payments, receipt numbering), and the key/licence design from the backup item.
