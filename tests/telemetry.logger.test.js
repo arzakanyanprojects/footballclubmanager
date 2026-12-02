@@ -444,3 +444,16 @@ test('versions survive, pair-wise dotted phones do not (fix round 2)', () => {
     assert.strictEqual(scrub(`call ${s} now`), 'call <phone> now', s);
   }
 });
+
+test('UNC paths: the machine name becomes <host>, the share stays; URLs, user paths, dates and versions are untouched', () => {
+  const { scrub } = require('../electron/telemetry/scrub');
+  const R = String.raw;
+  assert.strictEqual(scrub(R`open \\ANI-PC\share\x.db failed`), R`open \\<host>\share\x.db failed`);
+  assert.strictEqual(scrub('open //ANI-PC/share/x'), 'open //<host>/share/x');
+  assert.strictEqual(scrub(R`\\Համակարգիչ-1\backup\a`), R`\\<host>\backup\a`);
+  assert.strictEqual(scrub(R`\\192.168.1.5\share`), R`\\<host>\share`); // an IP is replaced as well
+  assert.strictEqual(scrub(R`p=\\\\ANI-PC\\share`), R`p=\\\\<host>\\share`); // JSON-escaped
+  assert.strictEqual(scrub('see https://example.com/a/b'), 'see https://example.com/a/b');
+  assert.strictEqual(scrub(R`C:\Users\ani.p\AppData\x`), R`C:\Users\<user>\AppData\x`);
+  assert.strictEqual(scrub('2026-12-02T14:05:33Z v1.9.0 Windows 10.0.26100'), '2026-12-02T14:05:33Z v1.9.0 Windows 10.0.26100');
+});

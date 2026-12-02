@@ -1,7 +1,7 @@
 // Builds the status message (spec 7.2) sent to the monitoring server. A pure function of its inputs: no electron,
 // the clock / disk are injectable. The field names, types and lengths follow the server schema
 // (fcmanager-server src/apps/ingest.js); the server drops unknown fields and answers 400 for a wrong type.
-// No personal data: only technical facts, the club name and computer names. Never throws.
+// No personal data: only technical facts, the club name and neutral PC labels. Never throws.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

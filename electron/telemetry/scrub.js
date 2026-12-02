@@ -8,6 +8,9 @@ const MAX_LEN = 2000;
 
 const EMAIL = /[^\s@<>'"()]+@[^\s@<>'"()]+\.[^\s@<>'"()]+/g;
 const WIN_USER_PATH = /([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n'"<>|?*]+/gi;
+// UNC paths (two backslashes + NAME + share, or //NAME/share, also JSON-escaped): the machine name (or IP) becomes <host>,
+// the rest stays. Not preceded by ':' or a word character, so URLs (https://site/...) are left alone.
+const UNC_HOST = /(?<![:\w])(\\{2,}|\/\/)[^\\/\s'"<>|?*]+(?=[\\/])/g;
 const CURRENCY = '(?:֏|AMD|դրամ|դր\\.?|dram)';
 const AMOUNT_AFTER = new RegExp(`\\d[\\d\\s.,'’]*\\s*${CURRENCY}`, 'gi');
 const AMOUNT_BEFORE = new RegExp(`${CURRENCY}\\s*\\d[\\d\\s.,'’]*`, 'gi');
@@ -67,6 +70,7 @@ function scrub(input, maxLen) {
       });
     }
     t = t.replace(EMAIL, '<email>');
+    t = t.replace(UNC_HOST, '$1<host>');
     t = t.replace(WIN_USER_PATH, '$1<user>');
     t = t.replace(AMOUNT_AFTER, '<amount>').replace(AMOUNT_BEFORE, '<amount>');
     for (const [re, to] of QUOTE_PAIRS) t = t.replace(re, to);
