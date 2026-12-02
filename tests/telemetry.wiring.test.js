@@ -546,3 +546,25 @@ test('file queue: caps hold, an error storm causes few writes, no .bak churn, st
     assert.strictEqual(fs2.existsSync(file + '.tmp'), false);
   } finally { fs2.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------------------------------------------------------------- no computer names (owner decision)
+test('a Windows computer name never appears in the status, the register payload or the identity', () => {
+  const os2 = require('os');
+  const orig = os2.hostname;
+  os2.hostname = () => 'ANI-PC';
+  try {
+    const { collectStatus } = require('../electron/telemetry/status');
+    for (const role of ['host', 'client']) {
+      const { t, ctx } = make({ deps: { collectStatus }, ctx: { role, identityExtra: () => ({ clubHostId: 'club-1', clubName: 'Club', pcName: 'ANI-PC' }) } });
+      t.start(ctx);
+      const d = fakeSender.last.deps;
+      const id = d.getIdentity();
+      const status = d.collect();
+      assert.ok(!JSON.stringify({ id, status }).includes('ANI-PC'));
+      assert.strictEqual(id.pcName, role === 'host' ? 'Main PC' : `Secondary PC ${id.pcId.replace(/[^0-9a-z]/gi, '').slice(0, 4).toLowerCase()}`);
+      assert.strictEqual(status.pcName, id.pcName);
+    }
+  } finally {
+    os2.hostname = orig;
+  }
+});

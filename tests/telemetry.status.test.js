@@ -22,7 +22,7 @@ function tmpDb(dbBytes, walBytes) {
 
 const base = {
   appVersion: '1.2.3',
-  config: { clubName: 'Ararat FC', pcName: 'MAIN-PC' },
+  config: { clubName: 'Ararat FC', pcId: 'abcd1234-0000', pcName: 'ANI-PC' },
   runMarkerInfo: { startedAt: NOW - 90000, lastStop: null },
   queueSize: 3,
   now: () => NOW,
@@ -33,7 +33,7 @@ const base = {
 test('host status has dbSizeBytes incl. wal and clientsConnected count', () => {
   const dbFile = tmpDb(1000, 234);
   const tracker = createClientTracker({ now: () => NOW });
-  tracker.seen({ pcId: 'a', pcName: 'PC-A', appVersion: '1.2.3', at: NOW - 60000 });
+  tracker.seen({ pcId: 'a', pcName: 'PC-A', appVersion: '1.2.3', at: NOW - 60000 }); // a name, if given, is dropped
   tracker.seen({ pcId: 'b', pcName: 'PC-B', appVersion: '1.2.2', at: NOW - 20 * 60000 }); // too old
   tracker.seen({ pcId: 'a', pcName: 'PC-A', appVersion: '1.2.3', at: NOW - 1000 });
   const s = collectStatus({
@@ -43,7 +43,7 @@ test('host status has dbSizeBytes incl. wal and clientsConnected count', () => {
   assert.equal(s.role, 'host');
   assert.equal(s.dbSizeBytes, 1234);
   assert.equal(s.clientsConnected.length, 1);
-  assert.deepEqual(s.clientsConnected[0], { pcId: 'a', pcName: 'PC-A', appVersion: '1.2.3', lastSeenAt: new Date(NOW - 1000).toISOString() });
+  assert.deepEqual(s.clientsConnected[0], { pcId: 'a', pcName: 'Secondary PC a', appVersion: '1.2.3', lastSeenAt: new Date(NOW - 1000).toISOString() });
   assert.equal(s.lastLocalBackupAt, new Date(NOW - 5000).toISOString());
   assert.equal(s.lastCloudBackupAt, new Date(NOW - 9000).toISOString());
   assert.equal(s.lastBackupError, null);
@@ -52,7 +52,7 @@ test('host status has dbSizeBytes incl. wal and clientsConnected count', () => {
   assert.equal(s.startedAt, new Date(NOW - 90000).toISOString());
   assert.equal(s.queueSize, 3);
   assert.equal(s.clubName, 'Ararat FC');
-  assert.equal(s.pcName, 'MAIN-PC');
+  assert.equal(s.pcName, 'Main PC'); assert.ok(!JSON.stringify(s).includes('ANI-PC'));
   assert.equal(s.lastStartAfterPowerCut, null);
   assert.equal('hostReachable' in s, false);
 });

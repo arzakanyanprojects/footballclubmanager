@@ -248,7 +248,7 @@ test('remote sends x-fc-pc headers and host reports the client via onClientSeen'
     const c = seen[seen.length - 1];
     assert.strictEqual(c.pcId, 'pc-1');
     assert.strictEqual(c.appVersion, '9.9.9');
-    assert.strictEqual(c.pcName, os.hostname());
+    assert.strictEqual(c.pcName, undefined, 'no computer name is read or kept');
     assert.ok(Math.abs(c.at - Date.now()) < 5000);
     // a request with a wrong key is not a client sighting; neither is one without a PC id
     const n = seen.length;
@@ -312,29 +312,41 @@ test('a throwing pcId getter never breaks a call (no header)', async () => {
   }
 });
 
-test('a non-latin computer name still travels in the header', async () => {
-  const seen = [];
-  const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });
-  const name = 'Համակարգիչ-1';
+test('no computer name is sent in any LAN header', async () => {
+  const heads = [];
+  const server = require('http').createServer((req, res) => {
+    heads.push(req.headers);
+    res.setHeader('content-type', 'application/json');
+    res.end('{"ok":true,"version":1}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const orig = os.hostname;
-  os.hostname = () => name;
-  const remote = createRemote({ host: '127.0.0.1', port, key: 'k', getUser: () => '', pcId: 'p', pollMs: 100000 });
+  os.hostname = () => 'ANI-PC';
+  const remote = createRemote({ host: '127.0.0.1', port: server.address().port, key: 'k', getUser: () => '', pcId: 'p', appVersion: '1.0.0', pollMs: 100000 });
   try {
     assert.strictEqual((await remote.call('x.get', {})).ok, true);
-    assert.strictEqual(seen[seen.length - 1].pcName, name);
+    assert.ok(heads.length >= 1);
+    for (const h of heads) {
+      assert.ok(!('x-fc-pc-name' in h));
+      assert.ok(!JSON.stringify(h).toLowerCase().includes('ani-pc'));
+      assert.strictEqual(h['x-fc-pc'], 'p');
+      assert.strictEqual(h['x-fc-version'], '1.0.0');
+    }
   } finally {
     os.hostname = orig;
     remote.stop();
-    host.close();
+    server.close();
+    server.closeAllConnections?.();
   }
 });
 
-test('control characters are stripped from the client name and id', async () => {
+test('control characters are stripped from the client id; an old-build name header is ignored', async () => {
   const seen = [];
   const { host, port } = await lanHost({ onClientSeen: (c) => seen.push(c) });
   try {
     await rawGet(port, '/version', { 'x-fc-key': 'k', 'x-fc-pc': 'pc-1', 'x-fc-pc-name': 'PC%00-%0A%1B%7FA', 'x-fc-version': '1' });
-    assert.strictEqual(seen[0].pcName, 'PC-A');
+    assert.strictEqual(seen[0].pcName, undefined);
+    assert.ok(!JSON.stringify(seen[0]).includes('PC'));
     assert.strictEqual(seen[0].pcId, 'pc-1');
   } finally {
     host.close();

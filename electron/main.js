@@ -306,7 +306,6 @@ async function startBackend() {
 // sender itself starts 10+ seconds later, and with no server address nothing is built at all (telemetry/runtime.js).
 function startTelemetry(role) {
   try {
-    const os = require('os');
     telemetry.start({
       role,
       // The club database holds the queue on the main computer (unless it is flagged damaged: then not a single extra
@@ -330,7 +329,7 @@ function startTelemetry(role) {
             clubName = service?.settings().club_name || '';
           } catch {}
         }
-        return { clubHostId: config.hostId || '', clubName, pcName: os.hostname() };
+        return { clubHostId: config.hostId || '', clubName };
       },
       runInfo: () => startInfo,
       statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null }),

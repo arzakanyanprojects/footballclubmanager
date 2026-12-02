@@ -31,24 +31,17 @@ function broadcastAddresses() {
   return [...set];
 }
 
-// Client PCs name themselves in headers (x-fc-pc, x-fc-pc-name, x-fc-version). Header values must be Latin-1, so the
-// computer name travels percent-encoded.
+// Client PCs identify themselves in headers (x-fc-pc = a random id, x-fc-version). Computer names are never sent;
+// an x-fc-pc-name header from an older build is ignored (never read, never stored).
 function clientFrom(headers, at = Date.now()) {
   const CTRL = /[\u0000-\u001f\u007f]/g;
   const pcId = typeof headers['x-fc-pc'] === 'string' ? headers['x-fc-pc'].replace(CTRL, '') : '';
   if (!pcId || pcId.length > 128) return null;
   const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
-  let pcName = text(headers['x-fc-pc-name'], 600);
-  if (pcName) {
-    try {
-      pcName = decodeURIComponent(pcName);
-    } catch {}
-    pcName = pcName.replace(CTRL, '').slice(0, 200) || null;
-  }
-  return { pcId, pcName, appVersion: text(headers['x-fc-version'], 50), at };
+  return { pcId, appVersion: text(headers['x-fc-version'], 50), at };
 }
 
-// onClientSeen({ pcId, pcName, appVersion, at }): every authorised call of a client PC (monitoring only).
+// onClientSeen({ pcId, appVersion, at }): every authorised call of a client PC (monitoring only).
 // getJoinSecret(): the club's join secret, or null while there is none → GET /club-join answers 404.
 function startHost({ service, port, getKey, getVersion, getInfo, onClientSeen, getJoinSecret }) {
   const server = http.createServer((req, res) => {
@@ -224,9 +217,6 @@ function createRemote({
     }
     if (!id) return {};
     const h = { 'x-fc-pc': String(id) };
-    try {
-      h['x-fc-pc-name'] = encodeURIComponent(os.hostname());
-    } catch {}
     if (appVersion) h['x-fc-version'] = String(appVersion);
     return h;
   };

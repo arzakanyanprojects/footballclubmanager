@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { scrub } = require('./scrub');
+const { pcLabel } = require('./labels');
 
 const CLIENT_WINDOW_MS = 10 * 60 * 1000; // a client counts as connected when seen in the last 10 minutes
 const MAX_CLIENTS = 100; // server limit
@@ -19,7 +20,7 @@ const nonNeg = (n) => (Number.isFinite(n) && n >= 0 ? Math.floor(n) : null);
 function createClientTracker({ now = Date.now, windowMs = CLIENT_WINDOW_MS } = {}) {
   const byId = new Map();
   return {
-    seen({ pcId, pcName, appVersion, at } = {}) {
+    seen({ pcId, appVersion, at } = {}) {
       if (typeof pcId !== 'string' || !pcId) return;
       const prev = byId.get(pcId);
       const t = Number.isFinite(at) ? at : now();
@@ -33,7 +34,7 @@ function createClientTracker({ now = Date.now, windowMs = CLIENT_WINDOW_MS } = {
           byId.delete(oldest.pcId);
         }
       }
-      byId.set(pcId, { pcId, pcName: pcName ?? null, appVersion: appVersion ?? null, at: t });
+      byId.set(pcId, { pcId, appVersion: appVersion ?? null, at: t });
     },
     list() {
       const limit = now() - windowMs;
@@ -51,8 +52,8 @@ function fileSize(file) {
   }
 }
 
-// deps: role 'host'|'client'; config { clubName, pcName }; appVersion; dbFile (host); backups ({ status() });
-// runMarkerInfo { startedAt (ms), lastStop: { unclean, at } | null }; clients (host: [{ pcId, pcName, appVersion, at }]);
+// deps: role 'host'|'client'; config { clubName, pcId }; appVersion; dbFile (host); backups ({ status() });
+// runMarkerInfo { startedAt (ms), lastStop: { unclean, at } | null }; clients (host: [{ pcId, appVersion, at }]);
 // hostReachable (client); queueSize; now(); statfs / windows / dataDir (tests, or a client that wants its disk size).
 function collectStatus({
   role, config = {}, appVersion, dbFile = null, dataDir = null, backups = null, runMarkerInfo = null, clients = null,
@@ -63,7 +64,7 @@ function collectStatus({
     appVersion: cut(String(appVersion ?? ''), 50) || 'unknown',
     role: role === 'host' ? 'host' : 'client',
     clubName: cut(config?.clubName, 200),
-    pcName: cut(config?.pcName, 200),
+    pcName: pcLabel(role === 'host' ? 'host' : 'client', config?.pcId), // never a Windows computer name
     windows: cut(windows ?? defaultWindows(), 100),
   };
 
@@ -104,7 +105,7 @@ function collectStatus({
     }
     s.clientsConnected = [...latest.values()].slice(0, MAX_CLIENTS).map((c) => ({
       pcId: c.pcId.slice(0, 128),
-      pcName: cut(c.pcName, 200),
+      pcName: pcLabel('client', c.pcId), // a neutral label from the random id; no computer name
       appVersion: cut(c.appVersion, 50),
       lastSeenAt: iso(c.at),
     }));

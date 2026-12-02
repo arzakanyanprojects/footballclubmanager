@@ -3,6 +3,7 @@
 // the sender starts late (startDelayMs) and an empty server URL means nothing is built or started at all.
 const defaults = require('./config');
 const identity = require('./identity');
+const { pcLabel } = require('./labels');
 
 const cut = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 // Fixed message per kind of page error (the logger groups by area + message, so kinds must not share one).
@@ -131,7 +132,7 @@ function createTelemetry(deps = {}) {
         if (!c || !c.pcId || !c.telemetry || !e.clubHostId) throw new Error('identity not ready');
         return {
           pcId: c.pcId, installSecret: c.telemetry.installSecret, role: x.role, clubHostId: e.clubHostId,
-          clubName: e.clubName || undefined, pcName: e.pcName || undefined, appVersion,
+          clubName: e.clubName || undefined, pcName: pcLabel(x.role, c.pcId), appVersion,
           token: c.telemetry.token || null, joinSecret: c.telemetry.joinSecret || null,
         };
       },
@@ -139,7 +140,7 @@ function createTelemetry(deps = {}) {
       collect: () => {
         const e = x.identityExtra();
         return lib.collectStatus({
-          role: x.role, config: { clubName: e.clubName, pcName: e.pcName }, appVersion, now,
+          role: x.role, config: { clubName: e.clubName, pcId: (cfg() || {}).pcId }, appVersion, now,
           runMarkerInfo: x.runInfo ? x.runInfo() : null,
           clients: x.role === 'host' ? tracker.list() : null,
           queueSize: x.queue.size().rows,
@@ -205,7 +206,7 @@ function createTelemetry(deps = {}) {
     ensureIdentity,
     installCrashHooks: (proc) => installCrashHooks(proc, logger),
 
-    // opts: { role, makeQueue(), identityExtra(): { clubHostId, clubName, pcName }, runInfo?, statusExtra?, getJoinSecretFromHost? }
+    // opts: { role, makeQueue(), identityExtra(): { clubHostId, clubName }, runInfo?, statusExtra?, getJoinSecretFromHost? }
     // Nothing is built while the server address is empty. Never throws.
     start(opts) {
       try {
