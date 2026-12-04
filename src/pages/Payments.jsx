@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { monthLine } from '../monthLine.mjs';
-import { Plus, Download, Wallet, CheckCircle2, Pencil, Ban, RotateCcw, Trash2, Printer, Package, Receipt, Undo2, FileText } from 'lucide-react';
+import { Plus, Download, Wallet, CheckCircle2, Pencil, Ban, RotateCcw, Trash2, Printer, Package, Receipt, Undo2, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useT, monthName } from '../i18n';
 import { feeShares as holidayShares, freeHalves, parseHolidays } from '../holidays';
 import { useAuth, useCan } from '../components/Auth';
@@ -1238,7 +1238,9 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
   const hdm = useHdm();
   const customer = useCustomerReceipt();
   const messenger = useMessenger();
-  const year = todayIso().slice(0, 4);
+  // The year whose months are shown (‹ ›); months picked in other years stay picked, so one payment can cover
+  // e.g. December and the next January.
+  const [year, setYear] = useState(() => Number(todayIso().slice(0, 4)));
   const periods = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
   const byPeriod = Object.fromEntries(charges.filter((c) => c.kind === 'monthly').map((c) => [c.period, c]));
   const stateOf = (p) => {
@@ -1278,7 +1280,7 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
       individual: !!student.individual,
     }),
   });
-  const selected = periods.filter((p) => picked.has(p));
+  const selected = [...picked].sort();
   const club = useClub();
   const shares = feeShares(club);
   // A holiday month costs its share of the fee; a month halved by an application costs what that fee says.
@@ -1290,10 +1292,12 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
       ? Math.round(Number(amount) * manual)
       : byPeriod[p]?.status === 'unpaid' && (byPeriod[p]?.excused_by || Number(amount) === Number(student.monthly_fee))
         ? Number(byPeriod[p].amount)
-        : studentMonthFee(amount, p, club, student.join_date);
-  const lateJoin = selected.find((p) => p === student.join_date?.slice(0, 7) && Number(student.join_date.slice(8, 10)) >= 16);
+        : student.individual
+          ? Number(amount) || 0 // «Անհատական» package: the full price, no holiday / late-join discount
+          : studentMonthFee(amount, p, club, student.join_date);
+  const lateJoin = !student.individual && selected.find((p) => p === student.join_date?.slice(0, 7) && Number(student.join_date.slice(8, 10)) >= 16);
   const total = selected.reduce((n, p) => n + amountOf(p), 0);
-  const holidays = selected.filter((p) => shares[p] != null);
+  const holidays = student.individual ? [] : selected.filter((p) => shares[p] != null);
 
   const toggle = (p) =>
     setPicked((s) => {
@@ -1361,7 +1365,20 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
       }
     >
       <div className="stack">
-        <Field label={t('payments.monthsOf', { year })} hint={t('payments.pickMonths')}>
+        <Field
+          hint={
+            selected.some((p) => !p.startsWith(`${year}-`))
+              ? `${t('payments.pickedMonths')}: ${selected.map((p) => monthName(t, p)).join(', ')}`
+              : t('payments.pickMonths')
+          }
+        >
+          <div className="row nowrap" style={{ gap: 8, marginBottom: 8 }}>
+            <Button icon={ChevronLeft} onClick={() => setYear(year - 1)} title={String(year - 1)} />
+            <div className="strong" style={{ minWidth: 60, textAlign: 'center', fontSize: 15 }}>
+              {year}
+            </div>
+            <Button icon={ChevronRight} onClick={() => setYear(year + 1)} title={String(year + 1)} />
+          </div>
           <div className="month-grid">
             {periods.map((p, i) => {
               const st = stateOf(p);
@@ -1413,7 +1430,7 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
               {holidays.map((p) => t('payments.holidayShare', { month: monthName(t, p), n: shares[p] }) + ` — ${money(amountOf(p), club.currency)}`).join(' · ')}
             </div>
           )}
-          {canDiscount && (
+          {canDiscount && !student.individual && (
           <Field label={t('payments.part')} hint={hdm.enabled ? t('payments.partHint') : undefined} className="span-full">
             <div className="seg">
               {[

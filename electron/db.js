@@ -563,6 +563,25 @@ const MIGRATIONS = [
      body TEXT NOT NULL,
      created_at INTEGER NOT NULL
    );`,
+  // v44: «Անհատական» students are no longer carried into the next month by themselves. The packages the app made
+  // on its own for this month and later that nobody ordered are removed: unpaid, never touched (no note, excuse,
+  // receipt, payment or changed price) and no lessons. Students who joined this month keep theirs (just added by
+  // hand); paid ones, ones with lessons and ones added by hand stay. One activity-log line says how many.
+  (db) => {
+    const where = `kind = 'monthly' AND created_by = 'system' AND status = 'unpaid' AND excused_by IS NULL
+       AND hdm_receipt IS NULL AND paid_at IS NULL AND paid_by IS NULL AND note IS NULL AND absence_from IS NULL
+       AND period >= strftime('%Y-%m', 'now', 'localtime')
+       AND student_id IN (SELECT id FROM students s WHERE s.individual = 1
+                            AND substr(s.join_date, 1, 7) < strftime('%Y-%m', 'now', 'localtime')
+                            AND IFNULL(charges.description, '') = IFNULL(s.service, '') AND charges.amount = s.monthly_fee)
+       AND NOT EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = charges.student_id AND l.period = charges.period)`;
+    const n = db.prepare(`SELECT COUNT(*) AS n FROM charges WHERE ${where}`).get().n;
+    if (!n) return;
+    db.exec(`DELETE FROM charges WHERE ${where}`);
+    db.prepare(
+      `INSERT INTO activity_log (user, action, details) VALUES ('system', 'individual.cleanup', ?)`
+    ).run(`${n}`);
+  },
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

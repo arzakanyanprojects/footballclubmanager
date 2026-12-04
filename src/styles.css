@@ -261,9 +261,8 @@ input[type='date'].input, input[type='month'].input { padding-right: 6px; }
   font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 7px; align-items: center;
 }
 .tab { white-space: nowrap; flex-shrink: 0; padding-left: 11px; padding-right: 11px; }
-/* Many tabs (Settings): one line; on a narrow window they slide sideways (no scrollbar) instead of wrapping. */
-.tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 2px; }
-.tabs::-webkit-scrollbar { display: none; }
+/* Many tabs (Settings): when they don't fit they wrap onto a second line — never a sideways scroll. */
+.tabs { flex-wrap: wrap; gap: 2px; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--accent-text); border-bottom-color: var(--accent); }
 .tab .count { font-size: 11.5px; background: var(--neutral-soft); border-radius: 999px; padding: 0 7px; color: var(--text-2); }
@@ -1021,10 +1020,16 @@ fieldset:disabled .switch { cursor: default; opacity: 0.6; }
 .ind-cell:disabled { cursor: default; }
 .ind-cell.on { background: #8fd16a; color: #17330a; }
 .ind-cell.on:hover:not(:disabled) { background: #7cc556; }
-.ind-sheet td.ind-amount.paid { background: #8fd16a; color: #17330a; font-weight: 600; }
-.ind-sheet td.ind-amount.overdue { color: var(--bad); font-weight: 600; }
+/* The package amount: bold; paid = a small rounded green tag around the amount (not the whole cell). */
+.ind-sheet td.ind-amount { font-weight: 700; }
+.ind-sheet td.ind-amount .ind-pill { display: inline-block; padding: 2px 8px; border-radius: 6px; }
+.ind-sheet td.ind-amount.paid .ind-pill { background: var(--good-soft); color: var(--good); }
+.ind-sheet td.ind-amount.overdue { color: var(--bad); }
 .ind-sheet td.ind-amount.clickable { cursor: pointer; }
 .ind-sheet td.ind-amount.clickable:hover { background: var(--surface-hover); }
+.ind-sheet .center { text-align: center; }
+.ind-sheet td.center.clickable { cursor: pointer; }
+.ind-sheet td.center.clickable:hover { background: var(--surface-hover); }
 .ind-sheet tr.ind-inactive td:not(.ind-day) { color: var(--text-3); }
 .ind-sheet tfoot td { border-top: 2px solid var(--border); background: var(--surface-2); }
 /* The sheet is at least as tall as its card; the empty filler row takes the spare height and the totals row is frozen at the bottom. */

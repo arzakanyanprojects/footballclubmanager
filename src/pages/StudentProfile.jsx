@@ -14,6 +14,7 @@ import { ChargesTable, DebtModal, MonthlyPaymentModal, chargeStatus } from './Pa
 import { NewContractModal, ContractModal, CONTRACT_TONE } from './Contracts';
 import { RelatedTab, HistoryTab } from '../components/StudentExtras';
 import { useEditLock } from '../components/Locks';
+import { IndividualModal } from './Individual';
 
 // The discount mark: a filled orange starburst with a white «%».
 function DiscountBurst({ size = 24 }) {
@@ -57,6 +58,11 @@ export default function StudentProfile({ id, nav }) {
   if (error) return <Empty title={t('error.NOT_FOUND')} action={<Button onClick={() => nav('students')}>{t('common.back')}</Button>} />;
   if (!data) return <Loading />;
   const s = data.student;
+  // «Անհատական» student: the same page, with the individual form, and back to the Անհատական sheet.
+  const ind = !!s.individual;
+  const home = ind ? 'individual' : 'students';
+  const mayEdit = ind ? can('individual.edit') : canEdit;
+  const edit = () => (ind ? setModal('individual') : studentForm.open(s));
   const st = data.attendanceStats;
   const debtButton = can('payments.charge') ? (
     <Button icon={Plus} onClick={() => setModal('debt')}>
@@ -70,23 +76,23 @@ export default function StudentProfile({ id, nav }) {
       text: t('students.deleteConfirm', { name: `${s.first_name} ${s.last_name}` }),
       confirmLabel: t('common.delete'),
     });
-    if (ok && (await act(() => rpc('students.delete', { id }), t('common.deleted')))) nav('students');
+    if (ok && (await act(() => rpc(ind ? 'individual.delete' : 'students.delete', { id }), t('common.deleted')))) nav(home);
   };
 
   return (
     <>
       <div className="page-head">
-        <Button variant="ghost" icon={ArrowLeft} onClick={() => nav('students')}>
-          {t('nav.students')}
+        <Button variant="ghost" icon={ArrowLeft} onClick={() => nav(home)}>
+          {t(ind ? 'nav.individual' : 'nav.students')}
         </Button>
         <div className="spacer" />
-        {can('students.delete') && (
+        {can(ind ? 'individual.delete' : 'students.delete') && (
           <Button icon={Trash2} variant="danger" onClick={remove}>
             {t('common.delete')}
           </Button>
         )}
-        {canEdit && (
-          <Button icon={Pencil} onClick={() => studentForm.open(s)}>
+        {mayEdit && (
+          <Button icon={Pencil} onClick={edit}>
             {t('common.edit')}
           </Button>
         )}
@@ -112,7 +118,7 @@ export default function StudentProfile({ id, nav }) {
             <div className="profile-meta">
               <span>
                 <Shapes size={15} />
-                {s.group_name || t('students.noGroup')}
+                {ind ? [t('individual.groupTag'), s.service, s.coach].filter(Boolean).join(' · ') : s.group_name || t('students.noGroup')}
               </span>
               {s.contract_no && (
                 <span title={t('students.contractNo')}>
@@ -147,7 +153,7 @@ export default function StudentProfile({ id, nav }) {
                   {t('payments.newCharge')}
                 </Button>
               )}
-              {(can('students.absence') || (can('students.terminate') && s.status === 'active')) && (
+              {!ind && (can('students.absence') || (can('students.terminate') && s.status === 'active')) && (
                 <div className="row nowrap" style={{ gap: 8 }}>
                   {can('students.absence') && (
                     <Button icon={FilePlus2} onClick={() => setModal('absence')}>
@@ -188,7 +194,7 @@ export default function StudentProfile({ id, nav }) {
         tabs={[
           seesPayments && { id: 'payments', label: t('nav.payments'), icon: Wallet, count: data.charges.filter((c) => c.status === 'unpaid').length || null },
           { id: 'info', label: t('students.details'), icon: IdCard },
-          can('attendance.view') && { id: 'attendance', label: t('nav.attendance'), icon: CalendarCheck },
+          !ind && can('attendance.view') && { id: 'attendance', label: t('nav.attendance'), icon: CalendarCheck },
           (seesStudent || can('contracts.view')) && { id: 'contracts', label: t('files.tab'), icon: FolderOpen, count: data.contracts.length + (data.files || []).length || null },
           seesStudent && { id: 'related', label: t('related.tab'), icon: Link2, count: (data.related || []).length || null },
           seesStudent && { id: 'history', label: t('history.tab'), icon: History },
@@ -299,9 +305,9 @@ export default function StudentProfile({ id, nav }) {
 
       {tab === 'info' && (
         <div className="card card-pad details-form">
-          {canEdit && (
+          {mayEdit && (
             <div className="details-edit">
-              <Button size="sm" icon={Pencil} onClick={() => studentForm.open(s)}>
+              <Button size="sm" icon={Pencil} onClick={edit}>
                 {t('common.edit')}
               </Button>
             </div>
@@ -360,6 +366,7 @@ export default function StudentProfile({ id, nav }) {
         </div>
       )}
 
+      {modal === 'individual' && <IndividualModal student={s} onClose={() => setModal(null)} />}
       {modal === 'charge' && <MonthlyPaymentModal student={s} charges={data.charges} onClose={() => setModal(null)} />}
       {modal === 'debt' && <DebtModal student={s} charges={data.charges} onClose={() => setModal(null)} />}
       {modal === 'absence' && <AbsenceModal student={s} onClose={() => setModal(null)} />}
