@@ -1,6 +1,6 @@
 {
   "name": "fcmanager",
-  "version": "1.10.1",
+  "version": "1.11.0",
   "description": "Football club student management: students, payments, attendance and contracts",
   "main": "electron/main.js",
   "scripts": {
@@ -9,7 +9,7 @@
     "start": "vite build && electron .",
     "dist": "vite build && electron-builder --win --publish never",
     "release": "vite build && electron-builder --win --publish always",
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --expose-gc --test \"tests/**/*.test.js\""
   },
   "author": "FC Manager",
   "license": "UNLICENSED",

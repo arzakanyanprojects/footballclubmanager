@@ -521,7 +521,8 @@ test('FC_TELEMETRY_URL counts only in an app that is not installed', () => {
   assert.strictEqual(cfg.TELEMETRY_URL, 'https://api.cortixsoft.com');
   assert.strictEqual(cfg.resolveUrl(true, env), cfg.TELEMETRY_URL);
   assert.strictEqual(cfg.resolveUrl(false, env), 'http://127.0.0.1:1');
-  assert.strictEqual(cfg.resolveUrl(false, {}), cfg.TELEMETRY_URL);
+  // A copy run from source without the override sends nothing (it must not register on the real server).
+  assert.strictEqual(cfg.resolveUrl(false, {}), '');
 });
 
 test('file queue: caps hold, an error storm causes few writes, no .bak churn, still atomic', () => {

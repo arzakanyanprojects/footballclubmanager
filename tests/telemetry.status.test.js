@@ -9,7 +9,7 @@ const NOW = Date.UTC(2026, 11, 2, 10, 0, 0);
 const SERVER_KEYS = new Set([
   'appVersion', 'role', 'clubName', 'pcName', 'windows', 'startedAt', 'uptimeSec', 'lastStartAfterPowerCut',
   'dbSizeBytes', 'lastLocalBackupAt', 'lastCloudBackupAt', 'lastBackupError', 'clientsConnected', 'hostReachable',
-  'diskFreeBytes', 'queueSize',
+  'diskFreeBytes', 'queueSize', 'localIps', 'hostAddress',
 ]);
 
 function tmpDb(dbBytes, walBytes) {
@@ -72,6 +72,22 @@ test('db without wal, missing db file and unclean stop', () => {
   assert.equal(s.lastStartAfterPowerCut, new Date(NOW - 1000).toISOString());
   const none = collectStatus({ ...base, role: 'host', dbFile: path.join(os.tmpdir(), 'nope-' + Date.now(), 'x.db') });
   assert.equal(none.dbSizeBytes, null);
+});
+
+test('local IPs (IPv4, no loopback) and, for a client, the main computer address it connects to', () => {
+  const interfaces = {
+    Ethernet: [{ family: 'IPv4', address: '192.168.1.23', internal: false }, { family: 'IPv6', address: 'fe80::1', internal: false }],
+    'Wi-Fi': [{ family: 4, address: '10.0.0.5', internal: false }, { family: 'IPv4', address: '192.168.1.23', internal: false }],
+    Loopback: [{ family: 'IPv4', address: '127.0.0.1', internal: true }],
+  };
+  const c = collectStatus({ ...base, role: 'client', hostAddress: '192.168.1.10', interfaces });
+  assert.deepEqual(c.localIps, ['192.168.1.23', '10.0.0.5']);
+  assert.equal(c.hostAddress, '192.168.1.10');
+  const h = collectStatus({ ...base, role: 'host', interfaces });
+  assert.deepEqual(h.localIps, ['192.168.1.23', '10.0.0.5']);
+  assert.equal('hostAddress' in h, false);
+  // A broken network list never stops the status.
+  assert.deepEqual(collectStatus({ ...base, role: 'client', interfaces: { x: null } }).localIps, []);
 });
 
 test('client status has hostReachable and no db fields', () => {

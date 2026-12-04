@@ -8,6 +8,7 @@ import { useRpc, rpc, fmtDate, fmtDateTime, money, khNo } from '../lib';
 import { Avatar, Badge, Button, Empty, Field, Loading, Modal, Money, SearchBox, useAction, useClub, useConfirm } from './ui';
 import { useStudentForm } from './StudentFormHost';
 import { useEditLock } from './Locks';
+import { FEATURES, useFeatures } from '../features';
 
 const RELATIONS = ['sibling', 'cousin', 'other'];
 
@@ -242,7 +243,8 @@ export function HistoryTab({ student }) {
 }
 
 // One history entry as text: what happened, its details, and (for a changed student) each change.
-export function historyText(t, e, fmtMoney) {
+// on(featureId): false for a part switched off in Settings → Features (its permission ticks are left out).
+export function historyText(t, e, fmtMoney, on = () => true) {
   const m = e.meta || {};
   const charge = () => {
     const what = m.kind === 'monthly' ? `${t('charge.monthly')} · ${monthName(t, m.period)}` : m.description || t(`charge.${m.kind || 'other'}`);
@@ -271,6 +273,7 @@ export function historyText(t, e, fmtMoney) {
   if (e.action === 'file.uploaded' || e.action === 'file.deleted') detail = m.name || detail;
   if (e.action === 'application.created' && m.from) detail = `${fmtDate(m.from)} – ${fmtDate(m.to)}${m.reason ? ` · ${m.reason}` : ''}`;
   if (e.action.startsWith('contract.') && m.number) detail = `№ ${m.number}`;
+  if (e.action.startsWith('feature.') && m.feature) detail = t(FEATURES.find((f) => f.id === m.feature)?.label || '') || detail;
   if ((e.action === 'student.linked' || e.action === 'student.unlinked') && m.other) detail = `${m.other}${m.relation ? ` · ${t(`relation.${m.relation}`)}` : ''}`;
   if (e.action === 'student.terminated' && m.date) detail = `${fmtDate(m.date)}${m.reason ? ` · ${m.reason}` : ''}`;
   if ((e.action === 'student.transferred' || e.action === 'student.transferUpdated') && m.file) detail = m.file;
@@ -289,8 +292,9 @@ export function historyText(t, e, fmtMoney) {
     if (m.password) lines.push(t('users.newPassword'));
     if ('role' in m) lines.push(`${t('roles.role')}: ${m.role || t('roles.none')}`);
     if ('groups' in m) lines.push(`${t('users.groups')}: ${m.groups ? m.groups.join(', ') : t('users.groupsAll')}`);
-    (m.added || []).forEach((p) => lines.push(`+ ${tick(p)}`));
-    (m.removed || []).forEach((p) => lines.push(`− ${tick(p)}`));
+    const shown = (p) => !FEATURES.some((f) => p.startsWith(`${f.id}.`) && !on(f.id));
+    (m.added || []).filter(shown).forEach((p) => lines.push(`+ ${tick(p)}`));
+    (m.removed || []).filter(shown).forEach((p) => lines.push(`− ${tick(p)}`));
   }
   return { label, detail, changes: [...changes.map(([f, a, b]) => `${f}: ${a} → ${b}`), ...lines], changeParts: changes, lines };
 }
@@ -298,8 +302,9 @@ export function historyText(t, e, fmtMoney) {
 export function HistoryRow({ e, studentCell }) {
   const t = useT();
   const { currency } = useClub();
+  const on = useFeatures();
   const m = e.meta || {};
-  const h = historyText(t, e, (v) => money(v, currency));
+  const h = historyText(t, e, (v) => money(v, currency), on);
   return (
     <tr>
       <td className="small nowrap">{e.action === 'attendance.mark' ? fmtDate(m.date) : fmtDateTime(e.at)}</td>

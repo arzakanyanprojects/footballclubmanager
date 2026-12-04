@@ -137,6 +137,7 @@ function createTelemetry(deps = {}) {
         };
       },
       saveIdentity,
+      onPolicy: x.onPolicy,
       collect: () => {
         const e = x.identityExtra();
         return lib.collectStatus({
@@ -206,7 +207,7 @@ function createTelemetry(deps = {}) {
     ensureIdentity,
     installCrashHooks: (proc) => installCrashHooks(proc, logger),
 
-    // opts: { role, makeQueue(), identityExtra(): { clubHostId, clubName }, runInfo?, statusExtra?, getJoinSecretFromHost? }
+    // opts: { role, makeQueue(), identityExtra(): { clubHostId, clubName }, runInfo?, statusExtra?, getJoinSecretFromHost?, onPolicy? }
     // Nothing is built while the server address is empty. Never throws.
     start(opts) {
       try {
