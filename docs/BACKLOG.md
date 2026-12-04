@@ -74,8 +74,12 @@ Show that FC Manager is made by CortixSoft (https://cortixsoft.com) in a few qui
 ### Notes
 - The website link opens in the user's default browser (`shell.openExternal`), not in the app window.
 - New UI strings need hy and en in `electron/locales.mjs`; the brand name itself stays as is.
-- Needed from the owner: the CortixSoft logo file (SVG or PNG, ideally a square and a wide
-  variant) and the support contact (email / phone) for the About card.
+- **Received from the owner (2026-12-04), ready to start when he says so:**
+  - Logo: `build/cortixsoft-logo.png` (on this branch), 1024×1024 PNG, transparent background,
+    red circle with a white mark. Slightly soft edges (upscaled): fine for icons and the card;
+    an SVG redraw would be sharper. Thin red lines vanish below ~32 px, so in small places show
+    the "CortixSoft.com" text next to it. No wide (logo + name) variant: set the name as text.
+  - Support contact for the About card: email **info@cortixsoft.com**, phone **+374 44 809888**.
 
 ---
 
