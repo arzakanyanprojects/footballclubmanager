@@ -87,7 +87,7 @@ async function readCapped(res) {
 
 function createSender(deps) {
   const {
-    url, queue, getIdentity, saveIdentity, collect, getJoinSecretFromHost, logger,
+    url, queue, getIdentity, saveIdentity, collect, getJoinSecretFromHost, logger, onPolicy,
     fetchImpl = (typeof fetch === 'function' ? fetch : null),
     now = Date.now,
     setTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && t.unref) t.unref(); return t; },
@@ -254,6 +254,15 @@ function createSender(deps) {
     }
   }
 
+  // The server's policy for encrypted copies ({ enabled, minIntervalSec }): only a well-formed one is passed on, and a
+  // failing callback never disturbs the status exchange.
+  function passPolicy(c) {
+    if (typeof onPolicy !== 'function' || !c || typeof c !== 'object' || typeof c.enabled !== 'boolean') return;
+    const p = { enabled: c.enabled };
+    if (Number.isFinite(c.minIntervalSec) && c.minIntervalSec > 0) p.minIntervalSec = c.minIntervalSec;
+    try { onPolicy(p); } catch {}
+  }
+
   async function sendStatus(tk) {
     let status = null;
     try { status = collect(); } catch {}
@@ -266,6 +275,7 @@ function createSender(deps) {
       // only the real server answers {ok:true}; a captive-portal page confirms nothing
       if (!res.json || res.json.ok !== true) throw new Halt('backoff', 'BAD_REPLY');
       lastSentAt = now(); // diagnostics: a confirmed status counts even if the backlog drain continues later
+      passPolicy(res.json.copies);
       if (pendingStatus) { try { queue.ack([pendingStatus]); } catch {} }
       pendingStatus = null;
     } else {

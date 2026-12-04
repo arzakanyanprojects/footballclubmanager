@@ -115,12 +115,15 @@ function createCopyUploader(deps) {
   let current = null; // { ctrl, why } of the request in flight
   let enabled = false;
   let minIntervalMs = defaults.MIN_INTERVAL_MS;
-  let lastAt = null;
-  let lastBytes = null;
+  // what the last run left behind (persisted by the caller): the status line survives a restart
+  let saved = {};
+  try { saved = (loadCopies && loadCopies()) || {}; } catch {}
+  let lastAt = Number.isFinite(saved.lastAt) && saved.lastAt > 0 ? saved.lastAt : null;
+  let lastBytes = Number.isFinite(saved.lastBytes) && saved.lastBytes >= 0 ? saved.lastBytes : null;
   let lastError = fixedError;
   let changedSinceAt = null;
   let changeSeq = 0;
-  let dkId = null;
+  let dkId = /^[0-9a-f]{16}$/.test(saved.dkId || '') ? saved.dkId : null;
   let fails = 0;
   let hold = { from: 0, until: 0 }; // no run before `until`; `from` detects a clock that went back
 

@@ -54,12 +54,12 @@ function fileSize(file) {
 
 // deps: role 'host'|'client'; config { clubName, pcId }; appVersion; dbFile (host); backups ({ status() });
 // runMarkerInfo { startedAt (ms), lastStop: { unclean, at } | null }; clients (host: [{ pcId, appVersion, at }]);
-// hostReachable / hostAddress (client: the main computer's address it connects to); queueSize; now();
+// copies (host, only when the encrypted copies are on): uploader.state(); hostReachable / hostAddress (client: the main computer's address it connects to); queueSize; now();
 // statfs / windows / dataDir / interfaces (tests, or a client that wants its disk size).
 function collectStatus({
   role, config = {}, appVersion, dbFile = null, dataDir = null, backups = null, runMarkerInfo = null, clients = null,
   hostReachable = null, hostAddress = null, queueSize = 0, now = Date.now, statfs = fs.statfsSync, windows = null,
-  interfaces = null,
+  interfaces = null, copies = null,
 }) {
   const t = now();
   const s = {
@@ -100,6 +100,7 @@ function collectStatus({
       const err = st.lastError || st.lastCloudError || null;
       s.lastBackupError = err ? cut(scrub(String(err)), 2000) : null;
     }
+    if (copies) Object.assign(s, copyFields(copies));
     const limit = t - CLIENT_WINDOW_MS;
     const latest = new Map();
     for (const c of Array.isArray(clients) ? clients : []) {
@@ -130,6 +131,18 @@ function collectStatus({
   return s;
 }
 
+// Encrypted copy fields of the status. The error is a short fixed code (never a message); anything else is dropped.
+const CODE_RE = /^[A-Z][A-Z0-9_ ]{0,39}$/;
+function copyFields(c) {
+  return {
+    lastVpsCopyAt: iso(c.lastAt),
+    lastVpsCopyBytes: nonNeg(c.lastBytes),
+    lastVpsCopyError: typeof c.lastError === 'string' && CODE_RE.test(c.lastError) ? c.lastError : null,
+    changedSinceCopyAt: iso(c.changedSinceAt),
+    copyDkId: typeof c.dkId === 'string' && /^[0-9a-f]{16}$/.test(c.dkId) ? c.dkId : null,
+  };
+}
+
 // IPv4 addresses of the network cards (no loopback), at most 8 (server limit). Never throws.
 function localIps(interfaces) {
   try {
@@ -155,4 +168,4 @@ function defaultWindows() {
   }
 }
 
-module.exports = { collectStatus, createClientTracker, CLIENT_WINDOW_MS };
+module.exports = { copyFields, collectStatus, createClientTracker, CLIENT_WINDOW_MS };
