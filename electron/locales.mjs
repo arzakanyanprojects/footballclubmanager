@@ -1940,6 +1940,7 @@ const en = {
   'error.ACCESS_DENIED': 'Wrong access code.',
   'error.NOT_CONFIGURED': 'This computer is not set up yet.',
   'error.HOST_ONLY': 'Only possible on the main computer.',
+  'error.RESTORING': 'A backup is being restored. Try again in a moment.',
   'error.UNKNOWN_METHOD': 'The main computer runs a different version of FC Manager. Please update both computers.',
   'error.INTERNAL': 'Something went wrong. Please try again.',
 
@@ -3882,6 +3883,7 @@ const hy = {
   'error.ACCESS_DENIED': 'Մուտքի կոդը սխալ է։',
   'error.NOT_CONFIGURED': 'Այս համակարգիչը դեռ կարգավորված չէ։',
   'error.HOST_ONLY': 'Հնարավոր է միայն գլխավոր համակարգչում։',
+  'error.RESTORING': 'Պահուստային պատճենը վերականգնվում է։ Փորձեք մի փոքր ուշ։',
   'error.UNKNOWN_METHOD': 'Գլխավոր համակարգչում FC Manager-ի այլ տարբերակ է։ Թարմացրեք երկու համակարգիչներն էլ։',
   'error.INTERNAL': 'Ինչ-որ բան սխալ գնաց։ Խնդրում ենք կրկին փորձել։',
 

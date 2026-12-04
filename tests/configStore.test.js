@@ -19,6 +19,15 @@ test('safe file: a save keeps the previous good version as .bak and leaves no .t
   assert.ok(!fs.existsSync(f + '.tmp'));
 });
 
+test('safe file: a file saved by hand with a BOM is still read, not replaced by the older .bak', () => {
+  const dir = tmp();
+  const f = path.join(dir, 'x.json');
+  writeJsonSafe(f, { a: 1 });
+  writeJsonSafe(f, { a: 1 }); // a good .bak exists
+  fs.writeFileSync(f, '﻿' + JSON.stringify({ a: 2, name: 'Փյունիկ' }), 'utf8');
+  assert.deepStrictEqual(readJsonSafe(f), { data: { a: 2, name: 'Փյունիկ' }, from: 'main', broken: false });
+});
+
 test('safe file: a broken file never overwrites a good backup', () => {
   const dir = tmp();
   const f = path.join(dir, 'x.json');

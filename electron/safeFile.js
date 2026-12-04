@@ -26,7 +26,7 @@ function writeFileAtomic(file, text) {
 }
 
 const parseObject = (text) => {
-  const v = JSON.parse(text);
+  const v = JSON.parse(text.replace(/^﻿/, '')); // a file saved by hand in a Windows editor may start with a BOM
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
   return v;
 };

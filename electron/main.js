@@ -917,7 +917,11 @@ function registerIpc() {
     return { ok: true };
   });
 
+  // A restore stops the database, waits, then swaps the files: nothing may reopen or switch it in between.
+  let restoring = false;
+
   handle('app:setup', async (_e, opts) => {
+    if (restoring) return { ok: false, error: 'RESTORING' };
     if (opts.mode === 'host') {
       // Back to being the main computer: the retired code file (host-key.retired.json) becomes host-key.json again.
       try {
@@ -952,6 +956,7 @@ function registerIpc() {
   });
 
   handle('app:resetMode', async () => {
+    if (restoring) return appState(); // nothing changes while a restore swaps the database
     stopBackend();
     if (config.mode === 'host') retireHostKey();
     config.mode = null;
@@ -1065,6 +1070,8 @@ function registerIpc() {
     return restoreFrom(pick.filePaths[0]);
   });
   async function restoreFrom(source) {
+    if (restoring) return { ok: false, error: 'RESTORING' };
+    restoring = true;
     const dir = backupDir();
     let held = null; // the chosen file, copied aside first when it lives in the backup folder
     let result = { ok: true };
@@ -1126,6 +1133,7 @@ function registerIpc() {
     } catch (err) {
       result = { ok: false, error: err.message };
     } finally {
+      restoring = false;
       if (held) fs.rmSync(held, { force: true });
     }
     return result;
