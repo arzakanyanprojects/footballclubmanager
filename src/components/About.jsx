@@ -8,7 +8,7 @@ const CONTACT = {
   email: 'info@cortixsoft.com',
   phone: '+374 44 809888',
   phoneTel: '+37444809888',
-  website: 'https://cortixsoft.com',
+  website: 'https://www.cortixsoft.com/',
 };
 const BRAND_RED = '#DF2733'; // the CortixSoft logo colour
 
@@ -84,7 +84,7 @@ export function AboutSettings({ appState }) {
             <ContactTile icon={Phone} label={t('about.phone')} value={CONTACT.phone} href={`tel:${CONTACT.phoneTel}`}
               onCopy={() => copy(CONTACT.phone, t('about.copied'))} />
             {CONTACT.website && (
-              <ContactTile icon={Globe} label={t('about.web')} value={CONTACT.website.replace(/^https?:\/\//, '')} href={CONTACT.website} />
+              <ContactTile icon={Globe} label={t('about.web')} value={CONTACT.website.replace(/^https?:\/\//, '').replace(/\/$/, '')} href={CONTACT.website} />
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
