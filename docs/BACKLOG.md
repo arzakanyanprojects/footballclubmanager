@@ -138,30 +138,26 @@ so the "sudden drop is worth a call" hint in the panel stays meaningful.
 
 ## Licence payments (clients paying us)
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
+**Added:** 2026-12-01 · **Status:** partly done — the panel records payments and packages by hand
+(panel v2, 2026-12-04); invoices and licence renewal still to do · **Size:** small
 
 ### What we want
 A way for clients to pay us for their licences, connected to licence management on the admin
 platform, so a payment renews the licence.
 
 ### Plan
-1. **First: invoice + bank transfer (manual).** Clients are companies and usually pay by bank
+1. **Invoice + bank transfer (manual).** Clients are companies and usually pay by bank
    transfer against an invoice (they need a tax invoice for their accounting). On the admin
    platform: create the invoice → mark it "paid" when the money arrives → renew the licence in
-   one click. Enough for the first 5–10 clients.
-2. **Then: online card payment.** Stripe does not serve Armenia — use an Armenian bank's online
-   card payment service (Ameriabank, Inecobank, ACBA… for ArCa / Visa / Mastercard) or
-   Idram / Telcell. A payment page on the VPS and a «Վճարել» / "Pay" button in the app. When the
-   bank confirms the payment (server-to-server confirmation, never trusting the browser), the
-   licence renews automatically and the client gets a receipt.
-3. **Later: saved card with automatic monthly / yearly charging** (most Armenian banks support it).
+   one click.
+- Online card payments (bank / Idram / Telcell, saved cards) were dropped by the owner on
+  2026-12-04: not planned.
 
 ### Pricing models to decide
 - per client per month, or per year with a discount;
 - by size: number of PCs or number of students;
 - a client's own custom changes (its own code branch, see the per-client codebase item) charged
-  separately — per change or a monthly support fee;
-- remote support included or paid extra.
+  separately — per change or a monthly support fee.
 
 ### Rules
 - Reminders 14, 7 and 1 days before expiry, in the app and by email / Telegram (to the client, and
@@ -175,8 +171,7 @@ platform, so a payment renews the licence.
 
 ### Before building — ask the accountant
 - To sell licences we need a company or a registered sole trader.
-- Which tax invoices we must issue (e-invoicing), and whether card payments need a fiscal
-  receipt on our side.
+- Which tax invoices we must issue (e-invoicing).
 
 ---
 
@@ -322,37 +317,6 @@ there is no way back in without editing the database by hand.
 - Last resort: a command on the VPS over SSH (key only).
 - **No password reset by email alone** — whoever gets into that email would control every
   client's licences.
-
----
-
-## Remote support (only after the client approves)
-
-**Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
-
-### What we want
-We can connect to a client's PC to help them, **only after they approve**, as a support service.
-
-### Plan
-1. **First: ready-made remote desktop, self-hosted on our VPS.** RustDesk (open source, like
-   AnyDesk) with its server (ID + relay) on our VPS, so sessions go through our server.
-   - In FC Manager: a **«Support» button** (hy + en) that starts RustDesk, shows the client's ID
-     and tells us (e.g. Telegram to us) that the client is waiting for help.
-   - The client must press **Accept** for every session; they can end it any time.
-   - Covers app, Windows, printer/HDM and network problems.
-2. **Later: remote diagnostics without the screen** (works with the log-reporting item): after
-   approval we see logs, settings, backup status, version, disk space, HDM connection test.
-   Often enough to find the problem without disturbing the client.
-3. **Only if clients complain about privacy:** support built into the app that shares only the
-   FC Manager window (WebRTC through a relay on the VPS, banner «Support connected», End
-   button). Large work; doesn't help with Windows/printer problems.
-
-### Rules (any option)
-- No silent access: every session needs the client's approval at that moment.
-- The client always sees that we are connected and can stop it.
-- Every session is logged (who, when, how long), kept on the VPS.
-- During support we see students' and parents' personal data — cover this in the licence /
-  service terms.
-- The RustDesk server must be secured like the rest of the VPS (keys, firewall, updates).
 
 ---
 
