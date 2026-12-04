@@ -3,9 +3,9 @@
 const crypto = require('crypto');
 
 // base64 of the raw 32-byte X25519 master public key. Pinned by the owner at release time, not before.
-const MASTER_PUBLIC_KEY = '';
+const MASTER_PUBLIC_KEY = '772I0gxyhzo5zPGyO0Ij+5UAiLElJeka2IYEvFMBhVY=';
 // Its 16-hex kid, pinned together with the key: a typo in either one is caught at start, not after months of copies.
-const MASTER_KID = '';
+const MASTER_KID = 'f23c5b29f3510843';
 
 // The published TEST master key (private half is public on purpose). Production must never encrypt to it.
 const TEST_KID = '133513976b83cc5b';

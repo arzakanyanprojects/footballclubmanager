@@ -120,9 +120,8 @@ function makeWiring(over = {}) {
   return { w, cfg, saves, timers, dir, up, deps: () => deps };
 }
 
-test('with MASTER_PUBLIC_KEY empty nothing is wired: no uploader, no files, no status fields, Settings has no copy line', () => {
-  assert.equal(config.MASTER_PUBLIC_KEY, '');
-  assert.equal(config.masterPublicRaw(), null);
+test('without a master key nothing is wired: no uploader, no files, no status fields, Settings has no copy line', () => {
+  assert.equal(config.masterPublicRaw('', ''), null);
   let built = 0;
   const e = makeWiring({ deps: { master: null, createUploader: () => { built++; return fakeUploader(); } } });
   assert.equal(e.w.start(), false);
@@ -306,10 +305,11 @@ test('no secrets reach the renderer: copies config is stripped by forScreens; di
   assert.ok(!JSON.stringify(e.w.status()).match(/SECRET|WRAPPED/));
 });
 
-test('uses the plain snapshot without the local-backup bookkeeping, and the master key is not pinned', () => {
+test('uses the plain snapshot without the local-backup bookkeeping, and the release master key is pinned', () => {
   const main = read('electron/main.js');
   assert.match(main, /backups\.snapshotQuiet\(file, \{ fsync: false \}\)/);
-  assert.equal(config.MASTER_KID, '');
+  assert.equal(config.MASTER_KID, 'f23c5b29f3510843');
+  assert.equal(config.masterPublicRaw().length, 32);
 });
 
 test('both languages have the copy line, with the time placeholder', async () => {

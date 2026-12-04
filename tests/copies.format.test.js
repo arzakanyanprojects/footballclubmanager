@@ -140,9 +140,11 @@ test('dstFile is removed when src is missing', async () => {
   assert.ok(!fs.existsSync(dst));
 });
 
-test('config: dormant by default; the test master key is refused', () => {
-  assert.equal(config.MASTER_PUBLIC_KEY, '');
-  assert.equal(config.masterPublicRaw(), null);
+test('config: the release master key is pinned with its kid; empty is dormant; the test master key is refused', () => {
+  assert.equal(config.MASTER_PUBLIC_KEY, '772I0gxyhzo5zPGyO0Ij+5UAiLElJeka2IYEvFMBhVY=');
+  assert.equal(config.MASTER_KID, 'f23c5b29f3510843');
+  assert.equal(F.kidOf(config.masterPublicRaw()), config.MASTER_KID);
+  assert.equal(config.masterPublicRaw('', ''), null);
   assert.throws(() => config.masterPublicRaw(masterPub.toString('base64')), /test master key/);
   assert.throws(() => config.masterPublicRaw('AAAA'), /32-byte/);
   const raw = crypto.randomBytes(32);
@@ -153,7 +155,6 @@ test('config: dormant by default; the test master key is refused', () => {
   assert.throws(() => config.masterPublicRaw(other, ''), /MASTER_KID/); // a key without its kid is refused
   assert.throws(() => config.masterPublicRaw(other, '0000000000000000'), /MASTER_KID/);
   assert.throws(() => config.masterPublicRaw('', kid), /MASTER_KID/);
-  assert.equal(config.MASTER_KID, '');
   const high = Buffer.from(raw);
   high[31] |= 0x80;
   assert.throws(() => config.masterPublicRaw(high.toString('base64'), F.kidOf(high)), /canonical/);
