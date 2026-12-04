@@ -8,6 +8,36 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
+## CortixSoft credit inside the app
+
+**Added:** 2026-12-04 · **Status:** approved by the owner, not started · **Size:** small
+
+### What we want
+Show that FC Manager is made by CortixSoft (https://cortixsoft.com) in a few quiet places.
+
+### Where (all approved)
+1. **Sidebar footer**, always visible: "FC Manager 1.10.0 · by CortixSoft.com".
+2. **Login / security-code screen** (`src/components/Auth.jsx`): small "Developed by CortixSoft.com"
+   under the form.
+3. **"About" card in Settings**, next to the Diagnostics card: **logo**, version, website link,
+   support contact, licence / club-agreement note.
+4. **Installer and window metadata** (`package.json`): `author` → CortixSoft, add `homepage`,
+   add `copyright` in the electron-builder config. Shows in the installer and in Windows
+   Properties → Details. **The installer should also show the CortixSoft logo** (NSIS header or
+   sidebar image, or installer icon; needs the logo file in `build/`).
+5. **Auto-update banner and "What's new" notes**: soft mention such as "Update from CortixSoft".
+
+### Not wanted
+- Nothing on printed or exported documents (contracts, reports, group exports): owner said no.
+
+### Notes
+- The website link opens in the user's default browser (`shell.openExternal`), not in the app window.
+- New UI strings need hy and en in `electron/locales.mjs`; the brand name itself stays as is.
+- Needed from the owner: the CortixSoft logo file (SVG or PNG, ideally a square and a wide
+  variant) and the support contact (email / phone) for the About card.
+
+---
+
 ## Report the database size without the WAL file
 
 **Added:** 2026-12-04 · **Status:** idea · **Size:** small (bundle with the next app release)
