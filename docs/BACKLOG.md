@@ -8,6 +8,47 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
+## Put Cloudflare (free plan) in front of *.cortixsoft.com
+
+**Added:** 2026-12-04 · **Status:** idea, to evaluate · **Size:** small (DNS move + TLS settings)
+
+### What we want
+Move the DNS of `cortixsoft.com` to Cloudflare's free plan so the panel and the status-reporting
+endpoint get free DDoS protection, free TLS, a hidden VPS IP and optional WAF rules.
+
+### What the free plan gives (checked 2026-12-04, re-check before acting)
+- Authoritative DNS, CDN with no bandwidth charge, always-on DDoS protection, Universal SSL.
+- ~5 custom WAF rules, 1 rate-limit rule, basic bot protection. Email Routing (forwarding).
+- Cloudflare Tunnel and Zero Trust (up to 50 users): could put the panel behind a login, or
+  replace opening ports for SSH.
+- No SLA, community support only.
+
+### Limits that matter for us
+- Universal SSL covers `cortixsoft.com` and `*.cortixsoft.com` one level only (no `a.b.cortixsoft.com`).
+- Proxy (orange cloud) is HTTP/HTTPS on standard ports only. SSH and any raw TCP / custom port
+  stay DNS-only (grey cloud) or go through a Tunnel. A grey-cloud record still shows the VPS IP.
+- 100 MB max request body when proxied (relevant if clients ever upload backups over HTTPS:
+  the VPS backup item must use chunks or a grey-cloud host).
+- The whole zone must be hosted at Cloudflare (nameserver change); one subdomain alone cannot
+  be delegated on the free plan.
+
+### Plan
+1. Check how the app reaches the VPS today (telemetry sender: scheme, port, host) and that it
+   works through a proxy (HTTPS 443, no pinned certificate).
+2. Copy every existing DNS record first (MX, SPF, DKIM, TXT, `panel`, status endpoint, SSH).
+3. Switch nameservers at the registrar; set SSL mode **Full (strict)** with a Let's Encrypt or
+   Cloudflare Origin certificate on the VPS. Keep SSH DNS-only.
+4. Make the VPS firewall accept 80/443 only from Cloudflare IP ranges (origin can't be hit directly).
+5. Make the server log the real client IP (`CF-Connecting-IP`) for the alerts / burst logic.
+6. Test: panel login with 2FA, Telegram alerts, a client PC reporting through the proxy.
+   Rollback = set records to grey cloud.
+
+### Risks
+- A Cloudflare outage makes the panel and reporting unreachable (the app keeps working offline, as now).
+- Server-side rate limits keyed on IP would see Cloudflare's IPs: use the real-IP header.
+
+---
+
 ## CortixSoft credit inside the app
 
 **Added:** 2026-12-04 · **Status:** approved by the owner, not started · **Size:** small
