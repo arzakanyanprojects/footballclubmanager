@@ -3,42 +3,57 @@
 Ideas and planned work not started yet. Newest at the top. Move an item to a spec in
 `docs/superpowers/specs/` when work on it begins.
 
+Brand: **CortixSoft** is the company; **FC Manager** is one of its products. We say "clients",
+not "clubs" (panel, alerts and these notes).
+
 ---
 
-## Licence payments (clubs paying us)
+## Report the database size without the WAL file
+
+**Added:** 2026-12-04 · **Status:** idea · **Size:** small (bundle with the next app release)
+
+`electron/telemetry/status.js` reports `dbSizeBytes` as the database file **plus** its `-wal`
+file. After power cuts the WAL can stay large for hours and then vanish at the next clean start
+(FC Pyunik, 2026-12-02 → 12-03: 12.5 MB → 7.8 MB with no data lost), which makes the panel chart
+look like data was lost. Report the main file only (optionally the WAL size as a separate number)
+so the "sudden drop is worth a call" hint in the panel stays meaningful.
+
+---
+
+## Licence payments (clients paying us)
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
 
 ### What we want
-A way for clubs to pay us for their licences, connected to licence management on the admin
+A way for clients to pay us for their licences, connected to licence management on the admin
 platform, so a payment renews the licence.
 
 ### Plan
-1. **First: invoice + bank transfer (manual).** Clubs are companies and usually pay by bank
+1. **First: invoice + bank transfer (manual).** Clients are companies and usually pay by bank
    transfer against an invoice (they need a tax invoice for their accounting). On the admin
    platform: create the invoice → mark it "paid" when the money arrives → renew the licence in
-   one click. Enough for the first 5–10 clubs.
+   one click. Enough for the first 5–10 clients.
 2. **Then: online card payment.** Stripe does not serve Armenia — use an Armenian bank's online
    card payment service (Ameriabank, Inecobank, ACBA… for ArCa / Visa / Mastercard) or
    Idram / Telcell. A payment page on the VPS and a «Վճարել» / "Pay" button in the app. When the
    bank confirms the payment (server-to-server confirmation, never trusting the browser), the
-   licence renews automatically and the club gets a receipt.
+   licence renews automatically and the client gets a receipt.
 3. **Later: saved card with automatic monthly / yearly charging** (most Armenian banks support it).
 
 ### Pricing models to decide
-- per club per month, or per year with a discount;
+- per client per month, or per year with a discount;
 - by size: number of PCs or number of students;
-- a club's own custom changes (its own code branch, see the per-club codebase item) charged
+- a client's own custom changes (its own code branch, see the per-client codebase item) charged
   separately — per change or a monthly support fee;
 - remote support included or paid extra.
 
 ### Rules
-- Reminders 14, 7 and 1 days before expiry, in the app and by email / Telegram (to the club, and
+- Reminders 14, 7 and 1 days before expiry, in the app and by email / Telegram (to the client, and
   to us on the admin platform).
 - **Grace period after expiry** (e.g. 7 days — bank transfers in Armenia can take 1–2 days)
   before the app goes read-only.
 - **Never delete data for not paying** — read-only only, unlocked as soon as the payment is in.
-- Payment history per club on the admin platform (paid on, amount, invoice, method).
+- Payment history per client on the admin platform (paid on, amount, invoice, method).
 - A payment must never renew a licence twice (same payment ID processed once) — the same
   "no double saves" rule as in the app.
 
@@ -51,24 +66,24 @@ platform, so a payment renews the licence.
 
 ## Admin platform on our server: see all clients at a glance
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** medium (grows with the other VPS items)
+**Added:** 2026-12-01 · **Status:** first version live (2026-12-02, https://panel.cortixsoft.com: clients list, status, errors, Telegram alerts, working hours, login with 2FA); the rest below is still to do · **Size:** medium (grows with the other VPS items)
 
 ### What we want
 A web page on our VPS (only for us, with login) showing what is happening at every client: their
 main PC, connected secondary PCs, licences, database sizes, metrics and stats.
 
 ### What it shows
-- **Clubs list:** club name, licence type (demo / paid), **days until the licence expires**
-  (demos and paid ones about to expire highlighted), club's code branch and version installed.
-- **Main (host) PC per club:** online / last seen, app version, Windows version, uptime,
+- **Clients list:** client name, licence type (demo / paid), **days until the licence expires**
+  (demos and paid ones about to expire highlighted), client's code branch and version installed.
+- **Main (host) PC per client:** online / last seen, app version, Windows version, uptime,
   power-cut restarts detected, free disk space, **database size** and its growth over time.
 - **Secondary PCs:** how many are connected now / registered, their versions, last seen
   (shows clients stuck on an old version or that can't reach the host).
 - **Backups:** last local backup, last VPS backup, size, failures.
-- **Errors:** new errors per club (from the log-reporting item), most common errors across clubs.
+- **Errors:** new errors per client (from the log-reporting item), most common errors across clients.
 - **Usage stats (counts only):** number of students, groups, payments this month, receipts
-  printed, active users — to see which clubs really use the app (and demos that are not used).
-- **Updates:** which clubs have taken a release, which are behind.
+  printed, active users — to see which clients really use the app (and demos that are not used).
+- **Updates:** which clients have taken a release, which are behind.
 - **Support:** remote-support sessions log (from the remote-support item).
 - **Alerts to us (Telegram):** host offline for long, backups stopped, disk almost full,
   licence/demo expiring in N days, new error type.
@@ -79,24 +94,24 @@ main PC, connected secondary PCs, licences, database sizes, metrics and stats.
   heartbeats just show "last seen", queued data is sent when back online.
 - **Privacy:** counts and sizes only — no student/parent names, phones, amounts per person.
 - **Security:** HTTPS, login with a strong password + 2FA for us, never public.
-- Later: other actions from this page (start a support request, push a club's update) — each one
+- Later: other actions from this page (start a support request, push a client's update) — each one
   logged.
 
 ### Licence management from the platform (owner asked, 2026-12-01)
-- **Create:** new club → club ID, name, type (demo / paid), number of PCs, features, start and
-  expiry date → the server signs the licence. The club's data key is created once here (see the
+- **Create:** new client → client ID, name, type (demo / paid), number of PCs, features, start and
+  expiry date → the server signs the licence. The client's data key is created once here (see the
   licence item) and never changes.
 - **Renew / extend:** new expiry date (e.g. +1 year); extend a demo by N days; upgrade (more PCs,
-  more features). Same club, same data key, so all backups stay readable.
-- **Move to a new PC:** when a club's PC dies (it happened to us in 2026-11), release the old PC
+  more features). Same client, same data key, so all backups stay readable.
+- **Move to a new PC:** when a client's PC dies (it happened to us in 2026-11), release the old PC
   and allow the new one, without a new licence.
 - **Suspend / revoke:** e.g. not paid. The app goes read-only (same as an expired demo), data
   is never deleted.
-- **History per club:** every licence issued, renewed, changed, who did it and when.
+- **History per client:** every licence issued, renewed, changed, who did it and when.
 - **Optional later:** payment record per licence (paid on, amount, invoice), reminders to us
-  before a licence expires so we contact the club in time.
-- **How the new licence reaches the club:** automatically with the next heartbeat when the main
-  PC is online; if the club has no internet, we give them a licence code/file to enter by hand.
+  before a licence expires so we contact the client in time.
+- **How the new licence reaches the client:** automatically with the next heartbeat when the main
+  PC is online; if the client has no internet, we give them a licence code/file to enter by hand.
   Revoking only takes effect when the app next goes online.
 - **Offline rule — owner's idea (2026-12-01): 7 days offline, counted by the PC clock, no going
   back in time.**
@@ -120,45 +135,45 @@ main PC, connected secondary PCs, licences, database sizes, metrics and stats.
 - **Security — the signing key is the most important secret:** whoever has it can make licences.
   Keep it off the public web server if possible (a separate signing service or hardware key),
   back it up offline, 2FA for platform logins, every licence action logged. Losing it would
-  mean every club needs a new licence.
+  mean every client needs a new licence.
 
 ### More for the admin platform (owner chose these, 2026-12-01)
-Not wanted: HDM health per club.
+Not wanted: HDM health per client.
 
 **Releases and code**
-- **Release control:** upload a build, choose which clubs get it; try on one club first, then the
-  rest; roll a single club back to its previous version.
-- **Per-club code overview:** each club's branch, how far behind core it is, which important core
+- **Release control:** upload a build, choose which clients get it; try on one client first, then the
+  rest; roll a single client back to its previous version.
+- **Per-client code overview:** each client's branch, how far behind core it is, which important core
   fixes it hasn't received yet.
-- **Remote settings per club:** turn screens/features on or off, change texts, without a new
+- **Remote settings per client:** turn screens/features on or off, change texts, without a new
   build (cheaper than a code branch for small wishes). Signed by our server, applied by the app.
 
-**Talking to clubs**
+**Talking to clients**
 - **Support requests from the app:** «Հաղորդել խնդրի մասին» / "Report a problem" attaches a
   screenshot and logs (no personal data); we track it (open / in progress / done) with history
-  per club.
-- **Messages shown in the app:** e.g. maintenance tonight, "what's new", to one club or all.
-- **Feature requests per club:** what each club asked for and what we charged (ties to the
-  per-club codebase and payments items).
+  per client.
+- **Messages shown in the app:** e.g. maintenance tonight, "what's new", to one client or all.
+- **Feature requests per client:** what each client asked for and what we charged (ties to the
+  per-client codebase and payments items).
 
 **Our business**
-- **Income and clubs at a glance:** monthly income, clubs per plan, licences expiring this month,
+- **Income and clients at a glance:** monthly income, clients per plan, licences expiring this month,
   unpaid invoices, demo → paid conversion.
 - **Small client list (CRM):** owner and accountant contacts, phones, contract, notes, call
   history. The registered contacts are also used to verify identity (password recovery below).
 - **Demo leads:** who installed a demo, how much they used it, when to call them.
 
 **Safety and health**
-- **Security events at clubs:** many failed logins, access-code changes, unknown PCs trying to
+- **Security events at clients:** many failed logins, access-code changes, unknown PCs trying to
   connect.
 - **Health of the VPS itself:** disk, CPU, HTTPS certificate expiry, and **a backup of the VPS
-  itself** to another place — it holds every club's backups, so it must not be a single point
+  itself** to another place — it holds every client's backups, so it must not be a single point
   of failure.
-- **Our team accounts with roles:** e.g. support can see clubs but not issue licences; every
+- **Our team accounts with roles:** e.g. support can see clients but not issue licences; every
   action of ours logged.
 
-**Remote actions (only after the club approves)**
-- "Back up now", "collect diagnostics", "check the HDM connection" for one club.
+**Remote actions (only after the client approves)**
+- "Back up now", "collect diagnostics", "check the HDM connection" for one client.
 
 ---
 
@@ -168,21 +183,21 @@ Not wanted: HDM health per club.
 
 ### Today
 User passwords in the app are stored as scrypt hashes (`electron/auth.js`). An admin can set
-another user's password, but if the **only admin** (or every admin) of a club forgets the password,
+another user's password, but if the **only admin** (or every admin) of a client forgets the password,
 there is no way back in without editing the database by hand.
 
-### 1. A club's admin lost their password → we help from the admin platform
+### 1. A client's admin lost their password → we help from the admin platform
 - On the login screen: «Մոռացել եմ գաղտնաբառը» / "Forgot password" → the app shows a
-  **request code** (club ID + this PC + a random one-time number).
-- The club calls us / sends it. We **verify identity** using the contacts registered in the
+  **request code** (client ID + this PC + a random one-time number).
+- The client calls us / sends it. We **verify identity** using the contacts registered in the
   client list (call the owner on the registered phone) — never just because someone asked.
 - The admin platform makes a **one-time reset code**, signed with our key, valid only for that
-  club, that PC, that user and that request, for ~30 minutes. Works by phone too (no internet
+  client, that PC, that user and that request, for ~30 minutes. Works by phone too (no internet
   needed — power cuts).
-- The club enters it and sets a **new password themselves** — we never see or know any password,
+- The client enters it and sets a **new password themselves** — we never see or know any password,
   and we cannot read their data with it.
 - Logged on both sides (who, when, which user); all other sessions of that user are logged out.
-- **Without us:** a printed recovery code shown once when the club is set up (kept by the owner)
+- **Without us:** a printed recovery code shown once when the client is set up (kept by the owner)
   can also reset the admin password.
 
 ### 2. We lost the password to our own admin platform
@@ -190,34 +205,34 @@ there is no way back in without editing the database by hand.
 - At least **two platform admins** who can reset each other.
 - Last resort: a command on the VPS over SSH (key only).
 - **No password reset by email alone** — whoever gets into that email would control every
-  club's licences.
+  client's licences.
 
 ---
 
-## Remote support (only after the club approves)
+## Remote support (only after the client approves)
 
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small (step 1) → medium (step 2)
 
 ### What we want
-We can connect to a club's PC to help them, **only after they approve**, as a support service.
+We can connect to a client's PC to help them, **only after they approve**, as a support service.
 
 ### Plan
 1. **First: ready-made remote desktop, self-hosted on our VPS.** RustDesk (open source, like
    AnyDesk) with its server (ID + relay) on our VPS, so sessions go through our server.
-   - In FC Manager: a **«Support» button** (hy + en) that starts RustDesk, shows the club's ID
-     and tells us (e.g. Telegram to us) that the club is waiting for help.
-   - The club must press **Accept** for every session; they can end it any time.
+   - In FC Manager: a **«Support» button** (hy + en) that starts RustDesk, shows the client's ID
+     and tells us (e.g. Telegram to us) that the client is waiting for help.
+   - The client must press **Accept** for every session; they can end it any time.
    - Covers app, Windows, printer/HDM and network problems.
 2. **Later: remote diagnostics without the screen** (works with the log-reporting item): after
    approval we see logs, settings, backup status, version, disk space, HDM connection test.
-   Often enough to find the problem without disturbing the club.
-3. **Only if clubs complain about privacy:** support built into the app that shares only the
+   Often enough to find the problem without disturbing the client.
+3. **Only if clients complain about privacy:** support built into the app that shares only the
    FC Manager window (WebRTC through a relay on the VPS, banner «Support connected», End
    button). Large work; doesn't help with Windows/printer problems.
 
 ### Rules (any option)
-- No silent access: every session needs the club's approval at that moment.
-- The club always sees that we are connected and can stop it.
+- No silent access: every session needs the client's approval at that moment.
+- The client always sees that we are connected and can stop it.
 - Every session is logged (who, when, how long), kept on the VPS.
 - During support we see students' and parents' personal data — cover this in the licence /
   service terms.
@@ -230,7 +245,7 @@ We can connect to a club's PC to help them, **only after they approve**, as a su
 **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium (builds on the licence item)
 
 ### What we want
-A demo version a new club can install and use for **7 days**, so they can try FC Manager before
+A demo version a new client can install and use for **7 days**, so they can try FC Manager before
 buying a licence.
 
 ### Design notes
@@ -244,7 +259,7 @@ buying a licence.
   the demo as expired (or ask to connect to the internet).
 - **When the 7 days end — never lose or lock away their data:** the app opens read-only (view and
   export work, no new entries) with a screen to enter a licence or contact us. Deleting or hiding
-  data would make a club angry and lose the sale.
+  data would make a client angry and lose the sale.
 - **Show the days left** in the app (e.g. top bar: «Փորձնական տարբերակ — մնաց 5 օր» / "Demo — 5
   days left"); all new strings in hy and en.
 - **HDM fiscal receipts — decided (owner, 2026-12-01):** the demo never prints real fiscal
@@ -252,51 +267,51 @@ buying a licence.
 - **Other limits during the demo — to discuss later with the owner:** VPS backups,
   notifications, updates (allowed or not during the demo); max number of PCs / students.
 - **Optional:** a "load sample data" button (made-up groups, students, payments) so the demo looks
-  alive before the club enters its own data.
+  alive before the client enters its own data.
 - **We see demos on the server:** who installed, when it expires, whether they used it (from the
   log/heartbeat item) — so we know whom to call before the 7 days end.
 
 ---
 
-## A separate codebase per club (tenant) on our server
+## A separate codebase per client (tenant) on our server
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per club
+**Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per client
 
 ### What we want
-Each club gets **its own version of the code**, not one shared code for everyone. Clubs in Armenia
+Each client gets **its own version of the code**, not one shared code for everyone. Clients in Armenia
 each want things their own way (screens, receipts, rules, reports), and the differences can be
-big. Our server holds each club's code, builds its installer, and serves its updates.
+big. Our server holds each client's code, builds its installer, and serves its updates.
 
 ### Design notes
-- **Per club on the server:** its own code (repo or branch), its own builds, its own update channel
-  (`https://updates.<domain>/<clubId>/` → `latest.yml` + exe + blockmap), its own licence, logs and
-  backups. A club only ever receives its own builds.
+- **Per client on the server:** its own code (repo or branch), its own builds, its own update channel
+  (`https://updates.<domain>/<clientId>/` → `latest.yml` + exe + blockmap), its own licence, logs and
+  backups. A client only ever receives its own builds.
 - **How to keep the cost under control:** with N fully separate copies, every fix (e.g. the HDM
-  receipt rule, power-cut safety, security fixes) has to be made N times, and clubs drift apart
-  until a fix no longer applies cleanly. Recommended shape, still "own code per club":
+  receipt rule, power-cut safety, security fixes) has to be made N times, and clients drift apart
+  until a fix no longer applies cleanly. Recommended shape, still "own code per client":
   - one **core** branch (`main`): database safety, backups, HDM/fiscal, network, updater,
     licence, logging — the parts that must be right for everyone;
-  - one **branch per club** (`club/<clubId>`) made from core, where that club's changes live —
-    any screen, rule or report can be changed there, as much as the club wants;
-  - core fixes are merged into each club branch (tests run per club before its build is
-    released); club changes never go back into core unless we choose to.
+  - one **branch per client** (`client/<clientId>`) made from core, where that client's changes live —
+    any screen, rule or report can be changed there, as much as the client wants;
+  - core fixes are merged into each client branch (tests run per client before its build is
+    released); client changes never go back into core unless we choose to.
   - Lighter differences (texts, logo, prices, which screens are shown, receipt wording) can be
     settings instead of code, so not every wish needs its own branch.
-- **Database:** each club branch may add its own tables/columns, but migrations must stay
-  numbered without clashes (e.g. core uses v1–v999, club migrations use a separate range or
-  their own migration table) so a core update never breaks a club's data.
-- **Server pieces:** git hosting for the club repos/branches (private), a build step per club
-  (Windows build machine or CI runner, since the installer is built for Windows), the per-club
-  update folders, and a page listing each club: its branch, version installed, last backup,
+- **Database:** each client branch may add its own tables/columns, but migrations must stay
+  numbered without clashes (e.g. core uses v1–v999, client migrations use a separate range or
+  their own migration table) so a core update never breaks a client's data.
+- **Server pieces:** git hosting for the client repos/branches (private), a build step per client
+  (Windows build machine or CI runner, since the installer is built for Windows), the per-client
+  update folders, and a page listing each client: its branch, version installed, last backup,
   last errors (from the log-reporting item).
-- **Example workflow — club 2 asks for a change:** we find it in `club/club2`, change it there,
-  test, build club 2's installer, upload it to club 2's update folder → **only club 2's PCs
-  update**; every other club stays on its own version and doesn't notice anything. Each club has
-  its own version numbers (e.g. `1.9.0-club2.3`) so we always know what each club runs.
-- **Release per club:** build → QA for that club → upload to that club's update folder. Asking
-  the owner before releasing still applies per club.
-- **Open questions:** how many clubs before full copies become too costly to maintain; who pays
-  for club-specific work; whether a club can later move back onto the plain core version.
+- **Example workflow — client 2 asks for a change:** we find it in `client/client2`, change it there,
+  test, build client 2's installer, upload it to client 2's update folder → **only client 2's PCs
+  update**; every other client stays on its own version and doesn't notice anything. Each client has
+  its own version numbers (e.g. `1.9.0-client2.3`) so we always know what each client runs.
+- **Release per client:** build → QA for that client → upload to that client's update folder. Asking
+  the owner before releasing still applies per client.
+- **Open questions:** how many clients before full copies become too costly to maintain; who pays
+  for client-specific work; whether a client can later move back onto the plain core version.
 
 ---
 
@@ -310,7 +325,7 @@ be made private.
 
 ### Today
 `electron/updater.js` uses electron-updater with `build.publish` = GitHub provider
-(`arzakanyanprojects/footballclubmanager`), checks every 30 min, downloads in the background,
+(`arzakanyanprojects/footballclientmanager`), checks every 30 min, downloads in the background,
 installs after a 3-minute warning. Releases are published with `gh release create`.
 
 ### Design notes
@@ -322,12 +337,12 @@ installs after a 3-minute warning. Releases are published with `gh release creat
   Keep older versions on the server for rollback.
 - **Order matters — do not make the repo private first.** Versions up to 1.8.2 look for updates on
   GitHub. If the repo goes private before they update, they can never update again (someone would
-  have to reinstall by hand at the club). Plan:
+  have to reinstall by hand at the client). Plan:
   1. release a version that points at our server (and keep publishing it on GitHub too);
-  2. wait until every club PC shows that version (the log/status reporting item below can confirm);
+  2. wait until every client PC shows that version (the log/status reporting item below can confirm);
   3. only then make the repo private.
-- Later, with licences: the update server can require a valid licence (per-club token in the
-  request header) and offer different channels (stable / test) per club.
+- Later, with licences: the update server can require a valid licence (per-client token in the
+  request header) and offer different channels (stable / test) per client.
 - Note: a private repo hides the source on GitHub, but the installed app's JS (in `app.asar`) is
   still readable by anyone with the installer — see the copy-protection caveat in the licence item.
 - Power-cut safety: electron-updater already verifies the download hash (sha512 in `latest.yml`)
@@ -337,11 +352,11 @@ installs after a 3-minute warning. Releases are published with `gh release creat
 
 ## Background reporting of logs and app errors to our server
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** medium
+**Added:** 2026-12-01 · **Status:** DONE — released in FC Manager 1.10.0 (2026-12-02): queue, scrubber, sender, status every 5 min, Diagnostics card; shows in the panel and Telegram · **Size:** medium
 
 ### What we want
 A background worker in the app that sends logs and app errors to our VPS, so we see problems at
-the clubs without someone calling us or sending screenshots.
+the clients without someone calling us or sending screenshots.
 
 ### Today
 Errors only go to `console.error` (e.g. `[backup] failed`, `[restore] failed`, `[host] could not
@@ -358,54 +373,54 @@ There is no log file and no `uncaughtException` / `unhandledRejection` handler.
   cuts), they wait and are sent later; nothing is lost and nothing blocks the app.
 - **What is sent:** time, app version, PC role (host/client), Windows version, level, area
   (`backup`, `hdm`, `network`…), message, stack trace. Plus a small heartbeat (version, last
-  backup time, disk space) so we can see which clubs are on old versions or stopped backing up.
+  backup time, disk space) so we can see which clients are on old versions or stopped backing up.
 - **Privacy:** no student/parent names, phones, amounts or receipt contents in logs — strip them or
-  send only IDs. Club identity = licence/club ID once licences exist (anonymous install ID until
+  send only IDs. Client identity = licence/client ID once licences exist (anonymous install ID until
   then). Settings switch to see what is sent.
-- **Server side:** an HTTPS endpoint that stores entries per club, simple page to browse them, and
-  alerts (Telegram to us) for new error types or a club whose backups stopped.
+- **Server side:** an HTTPS endpoint that stores entries per client, simple page to browse them, and
+  alerts (Telegram to us) for new error types or a client whose backups stopped.
 - Power-cut safety: the log file is append-only and the queue lives in SQLite, so a cut can lose
   at most the last line, never corrupt the database.
 
 ---
 
-## VPS: encrypted club backups, tied to licences
+## VPS: encrypted client backups, tied to licences
 
-**Added:** 2026-12-01 · **Status:** idea, not designed · **Size:** large (licence + crypto + server)
+**Added:** 2026-12-01 · **Status:** IN PROGRESS — designed (server repo `docs/spec-copies.md`); server tasks C1–C5 done, C6–C9 and app K1–K4 to do; licences (the second half of this item) not started · **Size:** large (licence + crypto + server)
 
 ### What we want
-1. Each club's app sends its database to our VPS (public IP), **encrypted on the club PC before
-   it leaves**. The VPS stores only encrypted files and can never read club data.
+1. Each client's app sends its database to our VPS (public IP), **encrypted on the client PC before
+   it leaves**. The VPS stores only encrypted files and can never read client data.
 2. Apps get **licences** (future). A licence must:
-   - stop the app from being copied to another club / PC and used without one;
-   - be the thing that **encrypts and decrypts that club's data**, so a backup made under club A's
-     licence can only be opened with club A's licence ("matching" licence ↔ data).
+   - stop the app from being copied to another client / PC and used without one;
+   - be the thing that **encrypts and decrypts that client's data**, so a backup made under client A's
+     licence can only be opened with client A's licence ("matching" licence ↔ data).
 
 ### Design notes (to be settled in the spec)
-- **Licence file** = club ID, club name, expiry, allowed features, max PCs, signed by our private
+- **Licence file** = client ID, client name, expiry, allowed features, max PCs, signed by our private
   key (e.g. Ed25519). The app checks the signature with a public key built into the app. Only we can
   issue licences.
-- **Keys:** each club gets a random data key (AES-256-GCM) once. Backups are encrypted with that key.
-  The data key is stored *wrapped* (encrypted) by a secret that comes with the club's licence, so:
-  - the right licence → can unwrap the key → can restore; another club's licence → cannot;
+- **Keys:** each client gets a random data key (AES-256-GCM) once. Backups are encrypted with that key.
+  The data key is stored *wrapped* (encrypted) by a secret that comes with the client's licence, so:
+  - the right licence → can unwrap the key → can restore; another client's licence → cannot;
   - renewing or upgrading a licence must **not** change the data key (old backups stay readable),
-    so the wrapping secret is per club, not per licence file.
+    so the wrapping secret is per client, not per licence file.
 - **Losing the licence = losing the backups**, unless there is a recovery path. Decide: a printed
   recovery code kept by the owner, and/or an escrow copy held by us (then we *could* read data —
   privacy trade-off to decide with the owner).
 - **Upload:** from a consistent snapshot (same as the restore points), written with
   `safeFile` semantics; the VPS keeps the previous copy until the new one is fully received and its
-  checksum verified (power cut mid-upload must never leave the club with no good backup).
+  checksum verified (power cut mid-upload must never leave the client with no good backup).
   Keep several restore points on the VPS (e.g. hourly × 30 days), not just the latest.
-- **Restore:** new PC → install → enter licence → list the club's backups on the VPS → download →
+- **Restore:** new PC → install → enter licence → list the client's backups on the VPS → download →
   decrypt → normal restore flow.
-- **VPS side:** HTTPS only (domain + Let's Encrypt), auth per club derived from the licence,
-  per-club storage quota, SSH by key only, firewall open on 443 only.
+- **VPS side:** HTTPS only (domain + Let's Encrypt), auth per client derived from the licence,
+  per-client storage quota, SSH by key only, firewall open on 443 only.
 - **Copy protection caveat:** the repo is public and Electron JS can be patched, so a licence
   check in the app alone is only a deterrent. Real protection = things that need *our* server
   (VPS backups, notifications, updates) only work with a valid, unrevoked licence.
 - **Open questions:**
-  - Bind licence to a machine (hardware ID) or only to a club + number of PCs? Hardware binding
+  - Bind licence to a machine (hardware ID) or only to a client + number of PCs? Hardware binding
     hurts when a PC dies (it happened in 2026-11).
   - Encrypt the live local `fcmanager.db` too? `node:sqlite` has no built-in encryption
     (SQLCipher would mean a different driver) — separate item if wanted.
@@ -415,38 +430,38 @@ There is no log file and no `uncaughtException` / `unhandledRejection` handler.
 
 ### Related later items (from the same discussion)
 - Email / Telegram notifications and payment reminders run on the VPS so they keep working when
-  the club PC is off.
+  the client PC is off.
 - Read-only owner view (dashboard, debts, attendance) on the VPS.
-- Multi-club: one database file per club (see discussion 2026-12-01), VPS keeps each club apart.
+- Multi-client: one database file per client (see discussion 2026-12-01), VPS keeps each client apart.
 
 ---
 
-## Architecture decision (2026-12-02): the club's main PC stays the source of truth
+## Architecture decision (2026-12-02, decided): the client's main PC stays the source of truth
 
-**Decided by the owner.** FC Manager keeps its logic: each club's database lives on that club's **main PC**
-(works offline, drives the HDM fiscal printer, power-cut safe). Our VPS is **not** the club's live
-database. The VPS is: (1) the admin panel + monitoring of all clubs (status, errors, alerts),
-(2) the **secondary, encrypted copy** of each club's database (see "VPS: encrypted club backups"),
+**Decided by the owner.** FC Manager keeps its logic: each client's database lives on that client's **main PC**
+(works offline, drives the HDM fiscal printer, power-cut safe). Our VPS is **not** the client's live
+database. The VPS is: (1) the admin panel + monitoring of all clients (status, errors, alerts),
+(2) the **secondary, encrypted copy** of each client's database (see "VPS: encrypted client backups"),
 (3) later licences, updates, support and payments.
-Why not "no main PC, everything on the VPS": no internet = no work and no fiscal receipts at the club
-(power cuts often take the router down), HDM printing is local to the club's network, every action
-would add ~150 ms, all clubs would stop together if the VPS fails and the owner would carry all
-clubs' children's data and uptime, and an "encrypted, we can't read it" backup design would no
+Why not "no main PC, everything on the VPS": no internet = no work and no fiscal receipts at the client
+(power cuts often take the router down), HDM printing is local to the client's network, every action
+would add ~150 ms, all clients would stop together if the VPS fails and the owner would carry all
+clients' children's data and uptime, and an "encrypted, we can't read it" backup design would no
 longer hold. A full cloud-hosted tier could come much later (needs a safe offline/sync story).
 
-## Remote access for club staff (VPN)
+## Remote access for client staff (VPN)
 
 **Added:** 2026-12-02 · **Status:** idea, test first · **Size:** medium
 
 Staff working remotely run the normal FC Manager app as a secondary computer connected to the
-club's main PC through a private network (WireGuard hosted on our VPS).
-- One separate WireGuard network per club (club A can never reach club B); one key per person/device;
-  a lost phone = revoke its key. Inside the tunnel the app's own protection stays (club access code,
+client's main PC through a private network (WireGuard hosted on our VPS).
+- One separate WireGuard network per client (client A can never reach client B); one key per person/device;
+  a lost phone = revoke its key. Inside the tunnel the app's own protection stays (client access code,
   user login and role permissions).
 - Admin panel later: "Add staff device" (QR / config file), "Remove device" (ties into licences).
-- Limits: the club's main PC must be on and online; about 150 ms per request through the VPS; the app
+- Limits: the client's main PC must be on and online; about 150 ms per request through the VPS; the app
   finds the main PC by LAN broadcast, which does not work over a VPN → add a "connect to this address"
-  setting for remote staff; the club's Windows firewall must allow the VPN network (one-time setup).
+  setting for remote staff; the client's Windows firewall must allow the VPN network (one-time setup).
 - **First a short experiment:** a test network on the VPS + two computers → does the app work over a
   VPN, how does it feel with the delay.
 
@@ -454,7 +469,7 @@ club's main PC through a private network (WireGuard hosted on our VPS).
 
 **Added:** 2026-12-02 · **Status:** idea (needs the encrypted-backup item) · **Size:** large
 
-If a club's main PC dies, start that club's latest copy on the VPS and let the club's computers connect
-to it (HTTPS) until a new main PC is set up. Needs: a headless club server reusing `service.js` +
+If a client's main PC dies, start that client's latest copy on the VPS and let the client's computers connect
+to it (HTTPS) until a new main PC is set up. Needs: a headless client server reusing `service.js` +
 `network.js`, an HDM/printing path from a front-desk PC, a safe way to move back (no lost or double
 payments, receipt numbering), and the key/licence design from the backup item.
