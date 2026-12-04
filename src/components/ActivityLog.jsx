@@ -6,6 +6,7 @@ import { rpc, fmtDateTime, todayIso, money } from '../lib';
 import { Button, Empty, Loading, SearchBox, useAction, useClub } from './ui';
 import { HistoryRow, historyText } from './StudentExtras';
 import { useCan } from './Auth';
+import { useFeatures } from '../features';
 
 const PAGE = 100;
 export const LOG_SECTIONS = ['students', 'payments', 'attendance', 'groups', 'contracts', 'notes', 'users', 'system'];
@@ -21,6 +22,9 @@ export default function ActivityLog({ nav }) {
   const lang = useLang();
   const act = useAction();
   const club = useClub();
+  const on = useFeatures();
+  // «Groups and timetable» is just «Groups» while the timetable is switched off.
+  const sectionLabel = (s) => t(s === 'groups' && !on('schedule') ? 'logSection.groupsOnly' : `logSection.${s}`);
   const [f, setF] = useState(kept);
   const [q, setQ] = useState(kept.q); // typed; applied a moment later
   const [data, setData] = useState(null); // { rows, total, users }
@@ -71,7 +75,7 @@ export default function ActivityLog({ nav }) {
         defaultName: `${t('activity.log')} ${todayIso()}.xlsx`.replace(/[\\/:*?"<>|]/g, '_'),
         sheetName: t('activity.log'),
         title: `${club.club_name || 'FC Manager'} — ${t('activity.log')}`,
-        subtitle: [f.from || f.to ? `${f.from || '…'} – ${f.to || '…'}` : '', f.user, f.section ? t(`logSection.${f.section}`) : '', f.q ? `«${f.q}»` : '', t('reportsx.rows', { n: all.rows.length })]
+        subtitle: [f.from || f.to ? `${f.from || '…'} – ${f.to || '…'}` : '', f.user, f.section ? sectionLabel(f.section) : '', f.q ? `«${f.q}»` : '', t('reportsx.rows', { n: all.rows.length })]
           .filter(Boolean)
           .join(' · '),
         columns: [
@@ -82,7 +86,7 @@ export default function ActivityLog({ nav }) {
           { key: 'details', header: t('logSection.details'), width: 70, wrap: true },
         ],
         rows: all.rows.map((e) => {
-          const h = historyText(t, e, (v) => money(v, club.currency));
+          const h = historyText(t, e, (v) => money(v, club.currency), on);
           return {
             at: fmtDateTime(e.at),
             user: e.user || '',
@@ -106,7 +110,7 @@ export default function ActivityLog({ nav }) {
           <option value="">{t('logSection.all')}</option>
           {LOG_SECTIONS.map((s) => (
             <option key={s} value={s}>
-              {t(`logSection.${s}`)}
+              {sectionLabel(s)}
             </option>
           ))}
         </select>

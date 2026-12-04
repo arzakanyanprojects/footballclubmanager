@@ -37,6 +37,7 @@ import { StopNotice } from './components/StopNotice';
 import { AutomationToasts } from './components/Automations';
 import { AuthGate, useAuth } from './components/Auth';
 import HostUnreachable from './components/HostUnreachable';
+import { useFeatures } from './features';
 
 // perm: the tick needed to see the menu (see Settings → Users). Settings is always shown (This computer tab).
 // Students opens for anyone who sees students, payments, attendance or contracts (their lists start there).
@@ -45,7 +46,7 @@ const NAV = [
   { id: 'dashboard', icon: LayoutDashboard, perms: ['reports.dashboard'] },
   { id: 'groups', icon: Shapes, perms: ['groups.view'] },
   { id: 'attendance', icon: CalendarCheck, perms: ['attendance.view'] },
-  { id: 'schedule', icon: CalendarClock, perms: ['schedule.view'] },
+  { id: 'schedule', icon: CalendarClock, perms: ['schedule.view'], feature: 'schedule' },
   { id: 'contracts', icon: FileSignature, perms: ['contracts.view'] },
   { id: 'individual', icon: UserCheck, perms: ['individual.view'] },
   { id: 'settings', icon: SettingsIcon },
@@ -162,7 +163,9 @@ function Shell({ appState, setAppState }) {
 
 function SignedIn({ appState, setAppState, route, nav, online }) {
   const auth = useAuth();
-  const allowed = NAV.filter((n) => !n.perms || auth.canAny(...n.perms));
+  const on = useFeatures();
+  // A menu switched off in Settings → Features is gone for everyone (an open page falls back below).
+  const allowed = NAV.filter((n) => (!n.perms || auth.canAny(...n.perms)) && (!n.feature || on(n.feature)));
   // A page this user can't open (e.g. after signing in as someone else) falls back to the first allowed one.
   const shown = allowed.some((n) => n.id === route.page) ? route : { page: allowed[0].id };
   const operator = auth.user ? auth.user.full_name || auth.user.username : appState.config.operator;
@@ -186,7 +189,7 @@ function SignedIn({ appState, setAppState, route, nav, online }) {
 
 function ClubProvider({ children }) {
   const { data } = useRpc('settings.get');
-  return <ClubCtx.Provider value={data || { currency: 'AMD', club_name: '' }}>{children}</ClubCtx.Provider>;
+  return <ClubCtx.Provider value={data || { currency: 'AMD', club_name: '', loading: true }}>{children}</ClubCtx.Provider>;
 }
 
 function Page({ route, nav, appState, setAppState }) {

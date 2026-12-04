@@ -80,6 +80,15 @@ function createService(db, { onWrite, getNotify } = {}) {
 
   const settings = () => Object.fromEntries(all('SELECT key, value FROM settings').map((r) => [r.key, r.value]));
 
+  // Settings → Features: parts of the app the club can switch off for every computer (an admin's choice).
+  // Stored as settings key feature_<id> = '0' when off; no row = on. Turning one off hides it and refuses its
+  // methods, but keeps its data: turning it back on shows everything as it was.
+  const FEATURES = { schedule: { methods: /^schedule\./, name: 'Դասացուցակ' } };
+  const featureOn = (id) => one('SELECT value FROM settings WHERE key = :key', { key: `feature_${id}` })?.value !== '0';
+  const featureOffFor = (method) => Object.entries(FEATURES).some(([id, f]) => f.methods.test(method) && !featureOn(id));
+  // SQL conditions that leave a switched-off feature's actions out of the activity log (col: the action column).
+  const hiddenActions = (col) => Object.keys(FEATURES).filter((id) => !featureOn(id)).map((id) => `${col} NOT LIKE '${id}.%'`);
+
   // Permissions (electron/auth.js). may(ctx, 'payments.fee'): the signed-in user has that tick (everyone,
   // while sign-in is off). Queries keep to the groups a limited user works with through in_scope(group_id)
   // (scopeNow: those group ids during a call; null = all groups).
@@ -873,6 +882,19 @@ function createService(db, { onWrite, getNotify } = {}) {
   const methods = {
     'settings.get': () => settings(),
 
+    // Admins only (electron/auth.js ADMIN). id: a key of FEATURES; on: true / false.
+    'features.set': ({ id, on } = {}, ctx) => {
+      if (!FEATURES[id]) throw new AppError('NOT_FOUND');
+      if (featureOn(id) === !!on) return settings();
+      run('INSERT INTO settings (key, value) VALUES (:key, :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value', {
+        key: `feature_${id}`,
+        value: on ? '1' : '0',
+      });
+      // meta.feature: the screens show the feature's name in their own language (details stay Armenian, for Telegram).
+      log(ctx, on ? 'feature.on' : 'feature.off', FEATURES[id].name, null, { feature: id });
+      return settings();
+    },
+
     'settings.update': (p, ctx) => {
       const sharesBefore = feeShares();
       for (const key of SETTING_KEYS) {
@@ -1018,7 +1040,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         ),
         activity: all(
           `SELECT * FROM activity_log
-           WHERE scope_all() OR (student_id IS NOT NULL AND in_scope((SELECT group_id FROM students WHERE id = activity_log.student_id)))
+           WHERE (scope_all() OR (student_id IS NOT NULL AND in_scope((SELECT group_id FROM students WHERE id = activity_log.student_id))))
+           ${hiddenActions('action').map((c) => `AND ${c}`).join(' ')}
            ORDER BY id DESC LIMIT 12`
         ),
       };
@@ -1165,7 +1188,7 @@ function createService(db, { onWrite, getNotify } = {}) {
         // Linked students (brothers, sisters…): everyone connected through links.
         related: relatedOf(Number(id)),
         // The group's usual training week (for the customer receipt).
-        training: student.group_id
+        training: student.group_id && featureOn('schedule')
           ? all('SELECT weekday, start, end, pitch FROM schedule_base WHERE group_id = :g ORDER BY ((weekday + 6) % 7), start', { g: student.group_id })
           : [],
         charges: all(
@@ -2976,10 +2999,12 @@ function createService(db, { onWrite, getNotify } = {}) {
         contracts: ['contract.%', 'template.%', 'file.%'],
         notes: ['note.%'],
         users: ['auth.%', 'user.%', 'role.%'],
-        system: ['settings.%', 'data.%', 'demo.%'],
+        system: ['settings.%', 'data.%', 'demo.%', 'feature.%'],
       };
       const where = ['(scope_all() OR in_scope(s.group_id))'];
       const p = {};
+      // A switched-off feature's past actions are hidden too (kept, shown again when it is back on).
+      where.push(...hiddenActions('a.action'));
       if (SECTIONS[section]) where.push(`(${SECTIONS[section].map((pat, i) => ((p[`s${i}`] = pat), `a.action LIKE :s${i}`)).join(' OR ')})`);
       if (str(user)) {
         where.push('a.user = :user');
@@ -3206,6 +3231,7 @@ function createService(db, { onWrite, getNotify } = {}) {
       const limited = ctx.account && !ctx.account.is_admin && ctx.account.groups;
       scopeNow = limited ? new Set(ctx.account.groups.map(Number)) : null;
       if (!method.startsWith('locks.') && !inScope(method, params || {})) return { ok: false, error: 'OUT_OF_SCOPE' };
+      if (featureOffFor(method)) return { ok: false, error: 'FEATURE_OFF' };
       // Edit locks: kept in memory only (no transaction, other computers don't need a data refresh).
       if (method.startsWith('locks.')) {
         const owner = ctx.owner || pc || 'local';
@@ -3340,7 +3366,8 @@ function createService(db, { onWrite, getNotify } = {}) {
 
   // The newest entry of the activity log: what was the last thing saved (shown after a power cut).
   function lastAction() {
-    const r = one('SELECT at, user, action, details FROM activity_log ORDER BY id DESC LIMIT 1');
+    const hidden = hiddenActions('action');
+    const r = one(`SELECT at, user, action, details FROM activity_log ${hidden.length ? `WHERE ${hidden.join(' AND ')}` : ''} ORDER BY id DESC LIMIT 1`);
     if (!r) return null;
     return { at: r.at, user: r.user || null, action: r.action, label: LABELS.actions[r.action] || r.action, details: r.details || null };
   }
