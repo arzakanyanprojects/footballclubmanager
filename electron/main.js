@@ -26,6 +26,8 @@ const { createConfigStore } = require('./configStore');
 const { createTelemetry } = require('./telemetry/runtime');
 const { createDbQueue, createFileQueue } = require('./telemetry/queue');
 const { fetchJoinSecret } = require('./telemetry/hostSecret');
+const { createCopiesWiring, damagedStatus } = require('./copies/wiring');
+const copiesConfig = require('./copies/config');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
 if (process.env.FC_USER_DATA) app.setPath('userData', process.env.FC_USER_DATA);
@@ -54,7 +56,8 @@ let notifier = null;
 let hostClubName = ''; // client: the club name the main computer reported (monitoring only)
 let startInfo = { startedAt: Date.now(), lastStop: null }; // for the monitoring status (kept even when the notice is dismissed)
 // Error reporting to the monitoring server (off while the server address is empty). Fully isolated: see telemetry/runtime.js.
-const telemetry = createTelemetry({ appVersion: app.getVersion(), dev: !app.isPackaged, getConfig: () => config, saveConfig: () => saveConfig() });
+const telemetryUrl = require('./telemetry/config').resolveUrl(app.isPackaged); // the copies use the same server address
+const telemetry = createTelemetry({ appVersion: app.getVersion(), dev: !app.isPackaged, url: telemetryUrl, getConfig: () => config, saveConfig: () => saveConfig() });
 const logger = telemetry.logger;
 telemetry.installCrashHooks(process); // observers only: Electron's own error dialog is unchanged
 const notifyCfg =() => notify.merge(notify.DEFAULTS, config.notify);
@@ -149,11 +152,19 @@ let lastStop = null;
 // over the good backups. Only a successful restore clears it — dismissing the notice does not.
 let dbDamaged = false;
 let verifyNext = false; // check the database again at the next start (after a restore)
+let copies = null; // encrypted copies (main computer only; null while the master key is not pinned)
+let copiesPinned = false; // a master key is pinned: copies would run, so a damaged database is worth a status code
+let copiesStopping = Promise.resolve(); // the uploader's stop, bounded to 500 ms (a restore waits for it)
 
 function stopBackend() {
   try {
     telemetry.stop(); // flushes the queue (before the database closes) and stops the sender; never blocks
   } catch {}
+  try {
+    // Aborts a copy in flight right away (before the database closes); waiting is bounded, never on this path.
+    if (copies) copiesStopping = copies.stop();
+  } catch {}
+  copies = null;
   clearInterval(backupTimer);
   clearInterval(cloudTimer);
   clearTimeout(cloudFirstTimer);
@@ -199,6 +210,7 @@ async function startBackend() {
       onWrite: () => {
         dataVersion++;
         backups?.markChanged();
+        copies?.markChanged();
         notifyChanged();
         notifier?.sendNow(); // receipts / alerts go out right away
       },
@@ -267,6 +279,7 @@ async function startBackend() {
       host = null;
     }
     startTelemetry('host');
+    startCopies();
   } else if (config.mode === 'client') {
     remote = network.createRemote({
       pcId: () => config.pcId,
@@ -332,11 +345,55 @@ function startTelemetry(role) {
         return { clubHostId: config.hostId || '', clubName };
       },
       runInfo: () => startInfo,
-      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null }),
+      onPolicy: (p) => copies?.setPolicy(p), // the server's say on encrypted copies, from the status reply
+      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups, copies: copies?.status() || (copiesPinned && dbDamaged ? damagedStatus() : null) } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null, hostAddress: config.hostAddress || null }),
       getJoinSecretFromHost: () => fetchJoinSecret({ host: config.hostAddress, port: config.hostPort, key: config.accessKey }),
     });
   } catch {}
 }
+
+// Encrypted copies of the database (main computer). With no master key pinned nothing is built. A failure never
+// reaches the app; the first copy comes 30+ s later, and only after the server's policy says enabled.
+// Size of the live database (main file + -wal), so a too-big one is refused before any snapshot is made.
+function liveSize() {
+  let total = 0;
+  for (const suffix of ['', '-wal']) {
+    try { total += fs.statSync(dbFile() + suffix).size; } catch (err) { if (!suffix) return null; }
+  }
+  return total;
+}
+
+function startCopies() {
+  try {
+    let master = null;
+    try {
+      master = copiesConfig.masterPublicRaw();
+    } catch (err) {
+      logger.error('copies', 'master key not usable', err); // a bad pin: copies stay off
+    }
+    copiesPinned = !!master;
+    if (!master || dbDamaged) return;
+    copies = createCopiesWiring({
+      master,
+      url: telemetryUrl,
+      dir: path.join(userDir(), 'copies-tmp'),
+      getConfig: () => config,
+      saveConfig,
+      snapshot: (file) => {
+        if (!backups) throw new Error('NO_BACKUPS');
+        backups.snapshotQuiet(file, { fsync: false }); // VACUUM INTO, not counted as a local backup; deleted right after
+      },
+      liveSize,
+      isBlocked: () => dbDamaged,
+      onError: (err) => logger.error('copies', 'failed', err),
+    });
+    copies.start();
+  } catch {
+    copies = null;
+  }
+}
+
+const copyDiag = () => (copies ? copies.diagnostics() : { copyActive: false, copyLastAt: null, copyError: null });
 
 // ------------------------------------------------------------------ backups (host only)
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -738,7 +795,7 @@ function registerIpc() {
     const st = await currentAccess();
     // Permissions unknown (main computer not reachable, or not set up): no secrets.
     const may = (p) => !!st && (!st.required || (!!st.user && (st.user.is_admin || (st.user.perms || []).includes(p))));
-    const { authToken: _t, notify: _n, gdrive: _g, telemetry: _m, ...cfg } = s.config || {};
+    const { authToken: _t, notify: _n, gdrive: _g, telemetry: _m, copies: _c, ...cfg } = s.config || {};
     if (!may('settings.hdm') && cfg.hdm) {
       const { hdmPassword: _h, password: _p, ...hdmRest } = cfg.hdm;
       cfg.hdm = hdmRest;
@@ -918,8 +975,12 @@ function registerIpc() {
   });
 
   // Diagnostics (Settings): on/off and the state of the reporting. Reports about the page's own errors arrive as «telemetry:uiError».
-  handle('diagnostics:get', () => telemetry.diagnosticsGet());
-  handle('diagnostics:set', (_e, opts) => telemetry.diagnosticsSet(opts));
+  handle('diagnostics:get', () => ({ ...telemetry.diagnosticsGet(), ...copyDiag() }));
+  handle('diagnostics:set', async (_e, opts) => {
+    // Diagnostics off = no copies either, right now (aborts an upload in flight); the next status reply re-enables them
+    if (!(opts && opts.enabled)) copies?.setPolicy({ enabled: false });
+    return { ...(await telemetry.diagnosticsSet(opts)), ...copyDiag() };
+  });
   ipcMain.on('telemetry:uiError', (_e, p) => telemetry.uiError(p));
 
   handle('host:newKey', () => {
@@ -1024,6 +1085,13 @@ function registerIpc() {
       }
       try {
         stopBackend();
+        // No copy may be in flight (or leave a snapshot of the old database) while the files are swapped.
+        await copiesStopping;
+        try {
+          fs.rmSync(path.join(userDir(), 'copies-tmp'), { recursive: true, force: true });
+        } catch (err) {
+          logger.error('restore', 'copies-tmp not cleared', err); // never fails a restore
+        }
         if (raw) {
           const base = path.join(dir, `fcmanager-${stamp()}-before-restore.db`);
           for (const suffix of ['', '-wal']) {

@@ -103,7 +103,8 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
     }
   }
 
-  function snapshotFile(file) {
+  // fsync:false for a snapshot that is deleted right after use (the encrypted copies)
+  function snapshotFile(file, { fsync = true } = {}) {
     if (blocked()) throw new Error('DB_DAMAGED');
     const db = getDb();
     if (!db) throw new Error(NOT_HOST);
@@ -112,9 +113,11 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
     fs.rmSync(tmp, { force: true });
     try {
       db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
-      try {
-        fsyncFile(tmp);
-      } catch {}
+      if (fsync) {
+        try {
+          fsyncFile(tmp);
+        } catch {}
+      }
       renameRetry(tmp, file);
     } catch (err) {
       fs.rmSync(tmp, { force: true });
@@ -231,7 +234,8 @@ function createBackups({ getDb, dir, now = () => new Date(), keepDays = 30, bloc
     }
   }
 
-  return { snapshot, writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop, status, recordCloud, clearCloudError };
+  // snapshotQuiet: the same VACUUM INTO without the "last local backup" bookkeeping (used by the encrypted copies)
+  return { snapshot, snapshotQuiet: (file, opts) => snapshotFile(file, opts), writeDaily, markChanged, flush, hourly, prune, latest, takeCloudChange, stop, status, recordCloud, clearCloudError };
 }
 
 // Cloud daily copies: fcmanager-YYYY-MM-DD-cloud.db. Returns the names to delete — only names of exactly that

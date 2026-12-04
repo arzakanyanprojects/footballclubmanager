@@ -16,7 +16,7 @@ import ActivityLog from '../components/ActivityLog';
 import { useEditLock } from '../components/Locks';
 import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, useConfirm, useToast } from '../components/ui';
 import { INDIVIDUAL_SERVICES } from './Individual';
-import { diagnosticsStatus } from '../diagnosticsText.mjs';
+import { diagnosticsStatus, formatSentAt } from '../diagnosticsText.mjs';
 
 export default function Settings({ route, nav, appState, setAppState }) {
   const t = useT();
@@ -395,6 +395,7 @@ function DiagnosticsSettings() {
   }, []);
   if (!d || !d.available) return null;
   const st = diagnosticsStatus(d);
+  const copyLastSent = formatSentAt(d.copyLastAt);
   const toggle = async (enabled) => {
     gen.current++;
     setBusy(true);
@@ -438,6 +439,9 @@ function DiagnosticsSettings() {
           </dl>
         )}
         {d.enabled && st.waiting && <div className="small muted">{t('diag.waiting')}</div>}
+        {d.copyActive && (
+          <div className="small muted">{copyLastSent ? t('diag.copyLast', { time: copyLastSent }) : t('diag.copyNone')}</div>
+        )}
       </div>
     </div>
   );
