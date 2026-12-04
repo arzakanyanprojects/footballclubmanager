@@ -11,8 +11,10 @@ module.exports = {
   MAX_ROWS: 5000, // queue caps
   MAX_BYTES: 5 * 1024 * 1024,
   BACKOFF_MS: [60000, 300000, 900000, 3600000], // 1 -> 5 -> 15 -> 60 min after a failure
-  // The environment override (tests / QA) only counts in an app that is NOT installed: a club PC's environment can never redirect the data.
+  // The installed app always uses TELEMETRY_URL: a club PC's environment can never redirect the data.
+  // A copy run from source (development, QA, tests) sends nothing unless FC_TELEMETRY_URL is set: such copies
+  // must not register on the real server as new PCs.
   resolveUrl(packaged, env = process.env) {
-    return packaged ? module.exports.TELEMETRY_URL : String(env.FC_TELEMETRY_URL || module.exports.TELEMETRY_URL || '');
+    return packaged ? module.exports.TELEMETRY_URL : String(env.FC_TELEMETRY_URL || '');
   },
 };
