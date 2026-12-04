@@ -305,9 +305,9 @@ export default function StudentProfile({ id, nav }) {
 
       {tab === 'info' && (
         <div className="card card-pad details-form">
-          {canEdit && (
+          {mayEdit && (
             <div className="details-edit">
-              <Button size="sm" icon={Pencil} onClick={() => studentForm.open(s)}>
+              <Button size="sm" icon={Pencil} onClick={edit}>
                 {t('common.edit')}
               </Button>
             </div>

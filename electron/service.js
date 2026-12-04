@@ -991,7 +991,9 @@ function createService(db, { onWrite, getNotify } = {}) {
         ),
         // «Անհատականներ» card: active individual students, and this month's lessons and packages (whole-club users only).
         individual: one(
-          `SELECT (SELECT COUNT(*) FROM students WHERE individual = 1 AND status = 'active') AS active,
+          `SELECT (SELECT COUNT(*) FROM students s WHERE s.individual = 1
+                    AND (EXISTS (SELECT 1 FROM charges c WHERE c.student_id = s.id AND c.kind = 'monthly' AND c.period = :period AND c.status != 'waived')
+                         OR EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = s.id AND l.period = :period))) AS active,
                   (SELECT COUNT(*) FROM individual_lessons WHERE period = :period) AS lessons,
                   (SELECT COUNT(*) FROM charges c JOIN students s ON s.id = c.student_id
                     WHERE s.individual = 1 AND c.kind = 'monthly' AND c.period = :period AND c.status != 'waived') AS packages,
@@ -1222,6 +1224,8 @@ function createService(db, { onWrite, getNotify } = {}) {
     },
 
     'students.save': (p, ctx) => {
+      // An «Անհատական» student is edited only with its own form (individual.save): this one would overwrite the service.
+      if (p.id && one('SELECT individual FROM students WHERE id = :id', { id: p.id })?.individual) throw new AppError('FORBIDDEN');
       if (blank(p.first_name) || blank(p.last_name)) throw new AppError('NAME_REQUIRED');
       if (blank(p.join_date)) throw new AppError('JOIN_DATE_REQUIRED');
       const row = {
@@ -1995,9 +1999,18 @@ function createService(db, { onWrite, getNotify } = {}) {
       );
       const changes = diffStudent(before, one('SELECT * FROM students WHERE id = :id', { id: before.id }));
       if (changes.length) log(ctx, 'student.updated', `${before.first_name} ${before.last_name}`, before.id, { changes });
-      if (before.service !== service) repriceIndividuals(before.id);
+      // Only this month's package follows a new service (if it is still unpaid and not excused); other months keep
+      // what was bought for them.
+      if (before.service !== service)
+        run(
+          `UPDATE charges SET amount = :fee, description = :service
+           WHERE student_id = :id AND kind = 'monthly' AND period = :month AND status = 'unpaid' AND excused_by IS NULL`,
+          { id: before.id, fee: prices[service], service, month }
+        );
+      const had = one(`SELECT id FROM charges WHERE student_id = :id AND kind = 'monthly' AND period = :month`, { id: before.id, month });
       const chargeId = addIndividualPackage(before.id, month, ctx);
-      log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month} (${service})`, before.id, { period: month });
+      if (!chargeId) throw new AppError('AMOUNT_REQUIRED'); // a package price of 0: nothing to add
+      if (!had) log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month} (${service})`, before.id, { period: month });
       return { id: before.id, chargeId };
     },
 
@@ -2066,7 +2079,16 @@ function createService(db, { onWrite, getNotify } = {}) {
            FROM attendance WHERE substr(date, 1, 7) = :m`,
           { m }
         );
-        const ind = studentsOf(1);
+        // «Անհատական»: active in a month = has a package or lessons that month (no student is carried over by itself).
+        const ind = {
+          ...studentsOf(1),
+          active: one(
+            `SELECT COUNT(*) AS n FROM students s WHERE s.individual = 1
+               AND (EXISTS (SELECT 1 FROM charges c WHERE c.student_id = s.id AND c.kind = 'monthly' AND c.period = :m AND c.status != 'waived')
+                    OR EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = s.id AND l.period = :m))`,
+            { m }
+          ).n,
+        };
         const pk = all(
           `SELECT c.description, c.amount, c.status FROM charges c JOIN students s ON s.id = c.student_id
            WHERE s.individual = 1 AND c.kind = 'monthly' AND c.period = :m AND c.status != 'waived'`,
@@ -2138,7 +2160,8 @@ function createService(db, { onWrite, getNotify } = {}) {
           { ...range, name }
         );
         const i = one(
-          `SELECT SUM(s.status = 'active') AS ind_active,
+          `SELECT SUM(EXISTS (SELECT 1 FROM charges c WHERE c.student_id = s.id AND c.kind = 'monthly' AND c.period BETWEEN :pf AND :pt AND c.status != 'waived')
+                      OR EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = s.id AND l.period BETWEEN :pf AND :pt)) AS ind_active,
                   (SELECT COUNT(*) FROM individual_lessons l JOIN students x ON x.id = l.student_id
                     WHERE trim(x.coach) = :name AND l.period BETWEEN :pf AND :pt) AS ind_lessons,
                   (SELECT IFNULL(SUM(c.amount), 0) FROM charges c JOIN students x ON x.id = c.student_id

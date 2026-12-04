@@ -333,7 +333,8 @@ function CoachField({ value, coaches, onChange }) {
   const [typing, setTyping] = useState(false);
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
-  const list = value && !typing && !coaches.includes(value) ? [value, ...coaches] : coaches;
+  const [orig] = useState(value); // the coach the form opened with
+  const list = [...new Set([orig, !typing && value, ...coaches].filter(Boolean))];
   const typed = (a, b) => {
     setFirst(a);
     setLast(b);
@@ -449,7 +450,7 @@ const saveIndividual = (f, month) =>
 function AddIndividualModal({ month, rows, students, prices, coaches, onClose }) {
   const t = useT();
   const act = useAction();
-  const inMonth = new Set(rows.map((r) => r.id));
+  const inMonth = new Set(rows.filter((r) => r.package).map((r) => r.id));
   const others = students.filter((s) => !inMonth.has(s.id));
   const [pick, setPick] = useState('');
   const picked = others.find((s) => String(s.id) === pick);
@@ -489,6 +490,8 @@ function AddIndividualModal({ month, rows, students, prices, coaches, onClose })
               value={pick}
               onChange={(e) => {
                 setPick(e.target.value);
+                setCoachOk(true);
+                setF((x) => ({ ...x, coach: '' }));
                 setService(others.find((s) => String(s.id) === e.target.value)?.service || '');
               }}
             >

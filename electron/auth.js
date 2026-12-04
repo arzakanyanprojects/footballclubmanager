@@ -302,7 +302,11 @@ function createAuth({ all, one, run, AppError, log }) {
     'individual.list': 'individual.view',
     'individual.get': 'individual.view',
     'individual.save': (p) => [p.id ? 'individual.edit' : 'individual.add'],
-    'individual.addToMonth': 'individual.add',
+    'individual.addToMonth': (p) => {
+      const s = one('SELECT service, status FROM students WHERE id = :id', { id: p.studentId });
+      const changes = s && ((p.service && p.service !== s.service) || s.status !== 'active');
+      return changes ? ['individual.add', 'individual.edit'] : ['individual.add'];
+    },
     'individual.lesson': 'individual.lessons',
     'individual.delete': 'individual.delete',
 
