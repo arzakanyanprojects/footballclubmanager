@@ -290,23 +290,23 @@ function createService(db, { onWrite, getNotify } = {}) {
          })()}`,
       { start: s.billing_start || currentPeriod(), current: currentPeriod(), dueDay: pad(dueDay), ...(studentId ? { sid: studentId } : {}) }
     );
-    // «Անհատական»: a package every month at the full price of the student's service (no holiday or late-join
-    // discount); the service is kept on the charge, so the month shows what was bought (e.g. «Ֆուտբոլ անհ. 4»).
-    const ri = run(
-      `WITH RECURSIVE months(p) AS (
-         SELECT :start
-         UNION ALL
-         SELECT strftime('%Y-%m', date(p || '-01', '+1 month')) FROM months WHERE p < :current
-       )
-       INSERT OR IGNORE INTO charges (student_id, kind, period, description, amount, due_date, created_by)
-       SELECT st.id, 'monthly', m.p, st.service, st.monthly_fee, m.p || '-' || :dueDay, 'system'
-       FROM students st
-       JOIN months m ON m.p >= substr(st.join_date, 1, 7) AND m.p >= IFNULL(st.billing_from, '0000-00')
-       WHERE st.status = 'active' AND st.individual = 1 AND st.monthly_fee > 0 ${studentId ? 'AND st.id = :sid' : ''}`,
-      { start: s.billing_start || currentPeriod(), current: currentPeriod(), dueDay: pad(dueDay), ...(studentId ? { sid: studentId } : {}) }
-    );
+    // «Անհատական» students get no package by themselves: a month's package is added by hand (individual.save for a
+    // new student, individual.addToMonth for one who orders again) — not every student orders every month.
     priceJoinMonths(studentId);
-    return r.changes + ri.changes;
+    return r.changes;
+  }
+  // «Անհատական»: the package of `period` at the full price of the student's service (no holiday or late-join discount);
+  // the service is kept on the charge, so the month shows what was bought (e.g. «Ֆուտբոլ անհ. 4»). Already there: kept.
+  function addIndividualPackage(studentId, period, ctx) {
+    const st = one('SELECT id, service, monthly_fee FROM students WHERE id = :id AND individual = 1', { id: studentId });
+    if (!st || !(st.monthly_fee > 0)) return null;
+    const dueDay = Math.min(Math.max(int(settings().due_day, 10), 1), 28);
+    run(
+      `INSERT OR IGNORE INTO charges (student_id, kind, period, description, amount, due_date, created_by)
+       VALUES (:id, 'monthly', :period, :service, :fee, :due, :user)`,
+      { id: st.id, period, service: st.service, fee: st.monthly_fee, due: `${period}-${pad(dueDay)}`, user: ctx?.user || 'user' }
+    );
+    return one(`SELECT id FROM charges WHERE student_id = :id AND kind = 'monthly' AND period = :period`, { id: st.id, period })?.id ?? null;
   }
 
   // ---------------------------------------------------------------- settings
@@ -735,8 +735,8 @@ function createService(db, { onWrite, getNotify } = {}) {
     for (let m = a; m <= b && out.length < 36; m = addMonths(m, 1)) out.push(m);
     return out;
   };
-  // «Անհատական»: one month's sheet (individual.list, the Անհատական report) — every individual student who is active or has
-  // a package / lessons that month, with the month's package (its charge) and the lessons counted toward it.
+  // «Անհատական»: one month's sheet (individual.list, the Անհատական report) — every individual student who has
+  // a package / lessons that month (being active doesn't carry a student into a month), with the month's package (its charge) and the lessons counted toward it.
   const individualRows = (period) =>
     all(
       `SELECT s.id, s.first_name, s.last_name, s.parent_first_name, s.birth_year, s.parent_phone, s.coach, s.service,
@@ -750,8 +750,7 @@ function createService(db, { onWrite, getNotify } = {}) {
               IFNULL((SELECT SUM(amount) FROM charges c WHERE c.student_id = s.id AND c.status = 'unpaid' AND c.due_date < :t), 0) AS overdue
        FROM students s
        WHERE s.individual = 1
-         AND (s.status = 'active' AND substr(s.join_date, 1, 7) <= :period
-              OR EXISTS (SELECT 1 FROM charges c WHERE c.student_id = s.id AND c.kind = 'monthly' AND c.period = :period)
+         AND (EXISTS (SELECT 1 FROM charges c WHERE c.student_id = s.id AND c.kind = 'monthly' AND c.period = :period)
               OR EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = s.id AND l.period = :period))
        ORDER BY s.id`,
       { period, t: today() }
@@ -819,6 +818,8 @@ function createService(db, { onWrite, getNotify } = {}) {
         return p.id ? st(p.id) : [];
       case 'individual.delete':
         return st(p.id);
+      case 'individual.addToMonth':
+        return st(p.studentId);
       case 'students.terminate':
       case 'students.delete':
         return st(p.id);
@@ -1902,7 +1903,12 @@ function createService(db, { onWrite, getNotify } = {}) {
     // month's package (its charge) and the lessons counted toward it.
     'individual.list': ({ month } = {}) => {
       const period = /^\d{4}-\d{2}$/.test(month || '') ? month : currentPeriod();
-      return { period, prices: individualPrices(), rows: individualRows(period) };
+      // students: every individual student (to add one who orders again to this month, and their coaches).
+      const students = all(
+        `SELECT id, first_name, last_name, parent_phone, coach, service, status FROM students WHERE individual = 1
+         ORDER BY ulower(first_name), ulower(last_name)`
+      );
+      return { period, prices: individualPrices(), rows: individualRows(period), students };
     },
 
     'individual.get': ({ id }) => {
@@ -1956,7 +1962,6 @@ function createService(db, { onWrite, getNotify } = {}) {
         if (before.service !== service || before.monthly_fee !== row.monthly_fee) repriceIndividuals(p.id);
         const changes = diffStudent(before, one('SELECT * FROM students WHERE id = :id', { id: p.id }));
         if (changes.length) log(ctx, 'student.updated', `${row.first_name} ${row.last_name}`, p.id, { changes });
-        ensureMonthlyCharges(p.id);
         return { id: p.id };
       }
       const r = run(
@@ -1968,8 +1973,32 @@ function createService(db, { onWrite, getNotify } = {}) {
       );
       const id = Number(r.lastInsertRowid);
       log(ctx, 'student.created', `${row.first_name} ${row.last_name} (${service})`, id);
-      ensureMonthlyCharges(id);
+      // The package of the month the student was added for (the month shown), else of the start date's month.
+      addIndividualPackage(id, /^\d{4}-\d{2}$/.test(p.month || '') ? p.month : row.join_date.slice(0, 7), ctx);
       return { id };
+    },
+
+    // An existing «Անհատական» student orders again: the package of `month` (at `service`, when given: the student's
+    // service changes to it). A stopped student becomes active again. Already in that month: nothing changes.
+    'individual.addToMonth': ({ studentId, month, service: wanted }, ctx) => {
+      const before = one('SELECT * FROM students WHERE id = :id AND individual = 1', { id: studentId });
+      if (!before) throw new AppError('NOT_FOUND');
+      if (!/^\d{4}-\d{2}$/.test(month || '')) throw new AppError('DATE_REQUIRED');
+      const prices = individualPrices();
+      const service = blank(wanted) ? before.service : normService(wanted);
+      if (prices[service] == null) throw new AppError('SERVICE_REQUIRED');
+      run(
+        `UPDATE students SET service = :service, monthly_fee = :fee, status = 'active', leave_date = NULL, unilateral = 0,
+           updated_at = datetime('now', 'localtime')
+         WHERE id = :id AND (service IS NOT :service OR monthly_fee IS NOT :fee OR status != 'active')`,
+        { id: before.id, service, fee: prices[service] }
+      );
+      const changes = diffStudent(before, one('SELECT * FROM students WHERE id = :id', { id: before.id }));
+      if (changes.length) log(ctx, 'student.updated', `${before.first_name} ${before.last_name}`, before.id, { changes });
+      if (before.service !== service) repriceIndividuals(before.id);
+      const chargeId = addIndividualPackage(before.id, month, ctx);
+      log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month} (${service})`, before.id, { period: month });
+      return { id: before.id, chargeId };
     },
 
     // A lesson given on `date` (on = false: taken back). It counts toward the package of `period` (the month shown).
@@ -2371,7 +2400,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     // settings (and joining late). A part-month payment pays that month in full; month_part keeps the part for
     // the ՀԴՄ receipt (monthly fee × part).
     'charges.payMonths': ({ studentId, periods, amount, method, paidAt, note, absenceFrom, absenceTo, part }, ctx) => {
-      const st = one('SELECT monthly_fee, join_date FROM students WHERE id = :id', { id: studentId });
+      const st = one('SELECT monthly_fee, join_date, individual, service FROM students WHERE id = :id', { id: studentId });
       if (!st) throw new AppError('NOT_FOUND');
       const fee = blank(amount) ? st.monthly_fee : int(amount);
       if (!(fee > 0)) throw new AppError('AMOUNT_REQUIRED');
@@ -2394,12 +2423,14 @@ function createService(db, { onWrite, getNotify } = {}) {
           { studentId, period }
         );
         if (existing?.status === 'paid') continue;
-        paid.amount = joinsLate(st.join_date) && st.join_date.slice(0, 7) === period ? studentFee(fee, period, st.join_date) : feeFor(fee, period, shares); // holidays / joining after the 15th
+        // «Անհատական» packages: the full price (no holiday or late-join discount); others: holidays / joining after the 15th.
+        if (st.individual) paid.amount = fee;
+        else paid.amount = joinsLate(st.join_date) && st.join_date.slice(0, 7) === period ? studentFee(fee, period, st.join_date) : feeFor(fee, period, shares);
         // A month already billed costs what it is billed at (a month halved by an application, or a special
         // price such as the championship groups' August 2026 at 27 000) — unless another fee was typed in.
         const billed = existing?.status === 'unpaid' ? one('SELECT amount, excused_by FROM charges WHERE id = :id', { id: existing.id }) : null;
         if (billed && (billed.excused_by || fee === Number(st.monthly_fee))) paid.amount = billed.amount;
-        const auto = studentPart(period, st.join_date);
+        const auto = st.individual ? 1 : studentPart(period, st.join_date);
         const chosen = manualPart(part);
         if (chosen != null) {
           paid.amount = Math.round(fee * chosen);
@@ -2419,9 +2450,9 @@ function createService(db, { onWrite, getNotify } = {}) {
           done.push(existing.id);
         } else {
           const r = run(
-            `INSERT INTO charges (student_id, kind, period, amount, due_date, status, paid_at, method, note, absence_from, absence_to, month_part, created_by, paid_by)
-             VALUES (:studentId, 'monthly', :period, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :monthPart, :user, :user)`,
-            { studentId, period, dueDate: `${period}-${dueDay}`, ...paid }
+            `INSERT INTO charges (student_id, kind, period, description, amount, due_date, status, paid_at, method, note, absence_from, absence_to, month_part, created_by, paid_by)
+             VALUES (:studentId, 'monthly', :period, :description, :amount, :dueDate, 'paid', :paidAt, :method, :note, :absFrom, :absTo, :monthPart, :user, :user)`,
+            { studentId, period, description: st.individual ? st.service : null, dueDate: `${period}-${dueDay}`, ...paid }
           );
           done.push(Number(r.lastInsertRowid));
         }
@@ -3182,6 +3213,7 @@ function createService(db, { onWrite, getNotify } = {}) {
       case 'individual.save':
       case 'individual.lesson':
       case 'individual.delete':
+      case 'individual.addToMonth':
       case 'individual.sheet':
       case 'stats.sheet':
         return false;
@@ -3200,7 +3232,7 @@ function createService(db, { onWrite, getNotify } = {}) {
   // Writes after which no student can be missing a monthly fee (so the next read needn't check everyone
   // again): those that never touch fees, and those that bring the one student's fees up to date themselves.
   const NO_FEE_EFFECT =
-    /^((attendance|training|schedule|files|notify|auth|users|activity|contracts|products)\.|(students|individual)\.(save|link|unlink|lesson)$|charges\.(payMonths|markPaid|setReceipt|receiptReturned)$)/;
+    /^((attendance|training|schedule|files|notify|auth|users|activity|contracts|products)\.|(students|individual)\.(save|link|unlink|lesson|addToMonth)$|charges\.(payMonths|markPaid|setReceipt|receiptReturned)$)/;
   let feesChecked = null; // { period, at } of the last full check
   const feesDue = () => !feesChecked || feesChecked.period !== currentPeriod() || Date.now() - feesChecked.at > 10 * 60 * 1000;
 

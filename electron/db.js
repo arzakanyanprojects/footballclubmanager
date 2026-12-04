@@ -563,6 +563,14 @@ const MIGRATIONS = [
      body TEXT NOT NULL,
      created_at INTEGER NOT NULL
    );`,
+  // v44: «Անհատական» students are no longer carried into the next month by themselves. The packages the app made
+  // on its own for this month and later that nobody ordered (unpaid, not excused, no lessons) are removed; paid
+  // ones, ones with lessons and ones added by hand stay.
+  `DELETE FROM charges
+   WHERE kind = 'monthly' AND created_by = 'system' AND status = 'unpaid' AND excused_by IS NULL
+     AND hdm_receipt IS NULL AND period >= strftime('%Y-%m', 'now', 'localtime')
+     AND student_id IN (SELECT id FROM students WHERE individual = 1)
+     AND NOT EXISTS (SELECT 1 FROM individual_lessons l WHERE l.student_id = charges.student_id AND l.period = charges.period);`,
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

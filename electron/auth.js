@@ -302,6 +302,7 @@ function createAuth({ all, one, run, AppError, log }) {
     'individual.list': 'individual.view',
     'individual.get': 'individual.view',
     'individual.save': (p) => [p.id ? 'individual.edit' : 'individual.add'],
+    'individual.addToMonth': 'individual.add',
     'individual.lesson': 'individual.lessons',
     'individual.delete': 'individual.delete',
 

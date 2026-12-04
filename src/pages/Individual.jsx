@@ -3,7 +3,7 @@
 // = 4 lessons) and a row of days: a lesson given is marked on its date with its number (1, 2, 3…). A lesson from
 // another month can count toward this month's package (e.g. 29.09 for October); it gets its own column.
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2, UserRound, CalendarPlus, CheckCircle2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2, UserRound, CalendarPlus, CheckCircle2, Check, X } from 'lucide-react';
 import { useT, monthName } from '../i18n';
 import { useAuth } from '../components/Auth';
 import { useRpc, rpc, todayIso, currentPeriod, addMonths, daysInMonth, weekday, fmtDate, khNo } from '../lib';
@@ -21,13 +21,23 @@ export const lessonsIn = (service) => Number(/(\d+)\s*$/.exec(service || '')?.[1
 const pad = (n) => String(n).padStart(2, '0');
 const shortDate = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 
-// Coach names from the groups (coach and assistant), for the form's list and the filter.
-function useCoaches() {
+// Coach names from the groups (coach and assistant) and from the individual students (a coach may teach only
+// individual lessons), for the form's list and the filter.
+function useCoaches(students = []) {
   const { data } = useRpc('groups.list');
   return useMemo(
-    () => [...new Set((data || []).flatMap((g) => [g.coach, g.assistant]).map((c) => String(c || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'hy')),
-    [data]
+    () =>
+      [...new Set([...(data || []).flatMap((g) => [g.coach, g.assistant]), ...students.map((s) => s.coach)].map((c) => String(c || '').trim()).filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b, 'hy')
+      ),
+    [data, students]
   );
+}
+// The package prices and the coaches, for the individual form (also opened from a student's profile).
+function useIndividualOptions() {
+  const { data } = useRpc('individual.list', { month: currentPeriod() });
+  const coaches = useCoaches(data?.students || []);
+  return { prices: data?.prices || {}, coaches };
 }
 
 // The month shown, kept while moving to other pages and back.
@@ -41,10 +51,11 @@ export default function Individual({ nav }) {
   const [month, setMonthState] = useState(shownMonth || currentPeriod());
   const setMonth = (m) => setMonthState((shownMonth = m));
   const { data, loading } = useRpc('individual.list', { month });
-  const coaches = useCoaches();
+  const coaches = useCoaches(data?.students || []);
+  const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
   const [coach, setCoach] = useState('');
-  const [editing, setEditing] = useState(null); // {} = new, or the student
+  const [editing, setEditing] = useState(null); // the student being edited
   const [paying, setPaying] = useState(null); // { student, charge }
   const [otherDate, setOtherDate] = useState(null); // the student a lesson on another date is added for
 
@@ -54,6 +65,10 @@ export default function Individual({ nav }) {
   const canDelete = auth.can('individual.delete');
   const canPay = auth.can('payments.take');
   const seeMoney = auth.can('payments.view');
+  // The student's profile (like a regular student's): open to anyone who sees a student menu.
+  const canProfile = ['students.view', 'payments.view', 'attendance.view', 'contracts.view'].some((p) => auth.can(p));
+  const openProfile = (r) => canProfile && nav('students', { id: r.id });
+  const stop = (e) => e.stopPropagation();
 
   const rows = data?.rows || [];
   const needle = q.trim().toLowerCase();
@@ -115,7 +130,7 @@ export default function Individual({ nav }) {
           <Button icon={ChevronRight} onClick={() => setMonth(addMonths(month, 1))} />
         </div>
         {canAdd && (
-          <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>
+          <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>
             {t('individual.add')}
           </Button>
         )}
@@ -131,7 +146,7 @@ export default function Individual({ nav }) {
             text={t('individual.emptyText')}
             action={
               canAdd && (
-                <Button variant="primary" icon={Plus} onClick={() => setEditing({})}>
+                <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>
                   {t('individual.add')}
                 </Button>
               )
@@ -166,6 +181,7 @@ export default function Individual({ nav }) {
                   <th rowSpan={2} className="num ind-wrap">{t('individual.used')}</th>
                   {seeMoney && <th rowSpan={2} className="num">{t('individual.amount')}</th>}
                   <th rowSpan={2}>{t('individual.contact')}</th>
+                  {seeMoney && <th rowSpan={2} className="center">{t('individual.payment')}</th>}
                   <th rowSpan={2}>{t('individual.coach')}</th>
                   <th colSpan={columns.length} className="month-col">
                     {monthName(t, month)}
@@ -191,14 +207,14 @@ export default function Individual({ nav }) {
                   const number = new Map(r.lessons.map((l, n) => [l.date, n + 1]));
                   const pkg = r.package;
                   return (
-                    <tr key={r.id} className={r.status === 'inactive' ? 'ind-inactive' : ''}>
+                    <tr key={r.id} className={`${r.status === 'inactive' ? 'ind-inactive' : ''} ${canProfile ? 'click' : ''}`} onClick={() => openProfile(r)}>
                       <td className="sticky-col ind-idx num muted">{i + 1}</td>
                       <td className="sticky-col ind-name">
                         <a
                           href="#"
                           className="nowrap"
                           style={{ fontWeight: 500, textDecoration: 'none', color: 'inherit' }}
-                          onClick={(e) => (e.preventDefault(), canEdit && setEditing(r))}
+                          onClick={(e) => e.preventDefault()}
                           title={r.service || ''}
                         >
                           {r.first_name} {r.last_name}
@@ -213,7 +229,7 @@ export default function Individual({ nav }) {
                       {seeMoney && (
                         <td
                           className={`num ind-amount ${pkg?.status === 'paid' ? 'paid' : pkg?.status === 'unpaid' && pkg.due_date < today ? 'overdue' : ''} ${pkg?.status === 'unpaid' && canPay ? 'clickable' : ''}`}
-                          onClick={() => pay(r)}
+                          onClick={(e) => (stop(e), pay(r))}
                           title={
                             !pkg
                               ? t('individual.noPackage')
@@ -228,12 +244,27 @@ export default function Individual({ nav }) {
                       <td className="nowrap">
                         {r.parent_phone || ''} {r.parent_first_name ? <span className="muted">{r.parent_first_name}</span> : null}
                       </td>
+                      {seeMoney && (
+                        <td
+                          className={`center ${pkg?.status === 'unpaid' && canPay ? 'clickable' : ''}`}
+                          onClick={(e) => (stop(e), pay(r))}
+                          title={!pkg ? t('individual.noPackage') : pkg.status === 'paid' ? `${t('individual.paid')} · ${fmtDate(pkg.paid_at)}` : t('individual.unpaid')}
+                        >
+                          {!pkg || pkg.status === 'waived' ? (
+                            <span className="muted">—</span>
+                          ) : pkg.status === 'paid' ? (
+                            <Check size={18} strokeWidth={3} style={{ color: 'var(--good)', verticalAlign: 'middle' }} aria-label={t('individual.paid')} />
+                          ) : (
+                            <X size={18} strokeWidth={3} style={{ color: 'var(--bad)', verticalAlign: 'middle' }} aria-label={t('individual.unpaid')} />
+                          )}
+                        </td>
+                      )}
                       <td className="nowrap">{r.coach || ''}</td>
                       {columns.map((d) => {
                         const n = number.get(d);
                         const other = d.slice(0, 7) !== month;
                         return (
-                          <td key={d} className={`ind-day ${other ? 'other' : ''}`}>
+                          <td key={d} className={`ind-day ${other ? 'other' : ''}`} onClick={stop}>
                             <button
                               className={`ind-cell ${n ? 'on' : ''}`}
                               disabled={!canLessons || (!n && other)}
@@ -245,7 +276,7 @@ export default function Individual({ nav }) {
                           </td>
                         );
                       })}
-                      <td>
+                      <td onClick={stop}>
                         <RowMenu
                           items={[
                             canEdit && { label: t('common.edit'), icon: Pencil, onClick: () => setEditing(r) },
@@ -261,7 +292,7 @@ export default function Individual({ nav }) {
                 })}
                 {/* Takes the free height, so the totals row sits at the bottom of the card even with a few students. */}
                 <tr className="ind-filler">
-                  <td colSpan={8 + (seeMoney ? 1 : 0) + columns.length} />
+                  <td colSpan={8 + (seeMoney ? 2 : 0) + columns.length} />
                 </tr>
               </tbody>
               {seeMoney && (
@@ -276,7 +307,7 @@ export default function Individual({ nav }) {
                         <Money value={totals.paid} />
                       </div>
                     </td>
-                    <td colSpan={columns.length + 3} />
+                    <td colSpan={columns.length + 4} />
                   </tr>
                 </tfoot>
               )}
@@ -285,101 +316,231 @@ export default function Individual({ nav }) {
         </>
       )}
 
-      {editing && <IndividualModal student={editing} prices={data?.prices || {}} coaches={coaches} onClose={() => setEditing(null)} />}
+      {adding && <AddIndividualModal month={month} rows={rows} students={data?.students || []} prices={data?.prices || {}} coaches={coaches} onClose={() => setAdding(false)} />}
+      {editing && <IndividualModal student={editing} onClose={() => setEditing(null)} />}
       {paying && <PayModal charges={[paying.charge]} student={paying.student} onClose={() => setPaying(null)} onDone={() => setPaying(null)} />}
       {otherDate && <OtherDateModal student={otherDate} month={month} onClose={() => setOtherDate(null)} />}
     </div>
   );
 }
 
-// «Ավելացնել անհատական» / edit: the student's details, the coach and the service (the monthly package).
-function IndividualModal({ student, prices, coaches, onClose }) {
+const NEW_COACH = '\u0000new';
+
+// The coach: one from the list, or a new one typed in (first and last name) — a coach may teach only individual
+// lessons, so not every coach is in a group. onChange(name, complete): complete = false while a new name is half typed.
+function CoachField({ value, coaches, onChange }) {
+  const t = useT();
+  const [typing, setTyping] = useState(false);
+  const [first, setFirst] = useState('');
+  const [last, setLast] = useState('');
+  const list = value && !typing && !coaches.includes(value) ? [value, ...coaches] : coaches;
+  const typed = (a, b) => {
+    setFirst(a);
+    setLast(b);
+    onChange(`${a.trim()} ${b.trim()}`.trim(), !!a.trim() && !!b.trim());
+  };
+  return (
+    <Field label={t('individual.coach')} className={typing ? 'span-2' : ''}>
+      <select
+        className="select"
+        value={typing ? NEW_COACH : value || ''}
+        onChange={(e) => {
+          if (e.target.value === NEW_COACH) {
+            setTyping(true);
+            typed('', '');
+          } else {
+            setTyping(false);
+            onChange(e.target.value, true);
+          }
+        }}
+      >
+        <option value="">{t('individual.noCoach')}</option>
+        {list.map((c) => (
+          <option key={c}>{c}</option>
+        ))}
+        <option value={NEW_COACH}>{t('individual.newCoach')}</option>
+      </select>
+      {typing && (
+        <div className="row nowrap" style={{ gap: 8, marginTop: 8 }}>
+          <input className="input" autoFocus placeholder={t('students.firstName')} value={first} onChange={(e) => typed(e.target.value, last)} />
+          <input className="input" placeholder={t('students.lastName')} value={last} onChange={(e) => typed(first, e.target.value)} />
+        </div>
+      )}
+    </Field>
+  );
+}
+
+function ServiceSelect({ value, prices, onChange }) {
+  return (
+    <select className="select" value={value || ''} onChange={(e) => onChange(e.target.value)}>
+      {INDIVIDUAL_SERVICES.map((s) => (
+        <option key={s} value={s}>
+          {s}
+          {prices[s] != null ? ` — ${Number(prices[s]).toLocaleString('en-US')}` : ''}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+// The student's details, the coach and the service (the monthly package): the new-student part of
+// «Ավելացնել անհատական» and the edit form.
+function StudentFields({ f, setF, prices, coaches, isNew, autoFocus, onCoachOk }) {
+  const t = useT();
+  const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
+  return (
+    <div className="grid-2">
+      <Field label={t('students.firstName')}>
+        <input className="input" autoFocus={autoFocus} value={f.first_name || ''} onChange={set('first_name')} />
+      </Field>
+      <Field label={t('students.lastName')}>
+        <input className="input" value={f.last_name || ''} onChange={set('last_name')} />
+      </Field>
+      <Field label={t('individual.parentFirstName')}>
+        <input className="input" value={f.parent_first_name || ''} onChange={set('parent_first_name')} />
+      </Field>
+      <Field label={t('individual.phone')}>
+        <input className="input" value={f.parent_phone || ''} onChange={set('parent_phone')} />
+      </Field>
+      <Field label={t('individual.birthYear')}>
+        <input className="input" type="number" min="1990" max="2100" placeholder="2015" value={f.birth_year || ''} onChange={set('birth_year')} />
+      </Field>
+      <Field label={t('individual.group')}>
+        {/* Not a real group: every individual student carries this tag. */}
+        <select className="select" value="individual" disabled>
+          <option value="individual">{t('individual.groupTag')}</option>
+        </select>
+      </Field>
+      <CoachField
+        value={f.coach}
+        coaches={coaches}
+        onChange={(coach, ok) => {
+          setF((x) => ({ ...x, coach }));
+          onCoachOk(ok);
+        }}
+      />
+      <Field label={t('individual.service')}>
+        <ServiceSelect value={f.service} prices={prices} onChange={set('service')} />
+      </Field>
+      <Field label={t('individual.startMonth')} hint={isNew ? t('individual.startHint') : ''}>
+        <input className="input" type="date" value={f.join_date || ''} onChange={set('join_date')} />
+      </Field>
+      {!isNew && (
+        <Field label={t('individual.status')}>
+          <select className="select" value={f.status} onChange={set('status')}>
+            <option value="active">{t('individual.active')}</option>
+            <option value="inactive">{t('individual.inactive')}</option>
+          </select>
+        </Field>
+      )}
+    </div>
+  );
+}
+
+const saveIndividual = (f, month) =>
+  rpc('individual.save', {
+    id: f.id, version: f.version, first_name: f.first_name, last_name: f.last_name, parent_first_name: f.parent_first_name,
+    birth_year: f.birth_year, parent_phone: f.parent_phone, coach: f.coach, service: f.service, join_date: f.join_date, status: f.status,
+    ...(month ? { month } : {}),
+  });
+
+// «Ավելացնել անհատական»: on top, a student who is already in the list and orders again (their package for the
+// month shown is added); or, below, a new student (with the package of the month shown).
+function AddIndividualModal({ month, rows, students, prices, coaches, onClose }) {
   const t = useT();
   const act = useAction();
-  const isNew = !student.id;
+  const inMonth = new Set(rows.map((r) => r.id));
+  const others = students.filter((s) => !inMonth.has(s.id));
+  const [pick, setPick] = useState('');
+  const picked = others.find((s) => String(s.id) === pick);
+  const [service, setService] = useState('');
+  const [coachOk, setCoachOk] = useState(true);
   const [f, setF] = useState({
     first_name: '', last_name: '', parent_first_name: '', birth_year: '', parent_phone: '', coach: '', service: INDIVIDUAL_SERVICES[0],
-    join_date: todayIso(), status: 'active', ...student,
+    join_date: month === currentPeriod() ? todayIso() : `${month}-01`, status: 'active',
   });
-  const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
   const save = async () => {
-    const r = await act(
-      () =>
-        rpc('individual.save', {
-          id: f.id, version: f.version, first_name: f.first_name, last_name: f.last_name, parent_first_name: f.parent_first_name,
-          birth_year: f.birth_year, parent_phone: f.parent_phone, coach: f.coach, service: f.service, join_date: f.join_date, status: f.status,
-        }),
-      t('common.saved')
-    );
+    const r = picked
+      ? await act(() => rpc('individual.addToMonth', { studentId: picked.id, month, service: service || picked.service }), t('common.saved'))
+      : await act(() => saveIndividual(f, month), t('common.saved'));
     if (r) onClose();
   };
-  const coachList = f.coach && !coaches.includes(f.coach) ? [f.coach, ...coaches] : coaches;
+  const ready = picked ? true : f.first_name?.trim() && f.last_name?.trim() && f.service && coachOk;
   return (
     <Modal
-      title={isNew ? t('individual.add') : t('individual.edit')}
+      title={`${t('individual.add')} — ${monthName(t, month)}`}
       onClose={onClose}
       width={560}
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" onClick={save} disabled={!f.first_name?.trim() || !f.last_name?.trim() || !f.service}>
+          <Button variant="primary" onClick={save} disabled={!ready}>
+            {picked ? t('individual.addToMonth', { month: monthName(t, month) }) : t('common.save')}
+          </Button>
+        </>
+      }
+    >
+      <div className="stack">
+        {others.length > 0 && (
+          <Field label={t('individual.pickExisting')} hint={picked ? t('individual.addToMonthHint', { month: monthName(t, month) }) : ''}>
+            <select
+              className="select"
+              autoFocus
+              value={pick}
+              onChange={(e) => {
+                setPick(e.target.value);
+                setService(others.find((s) => String(s.id) === e.target.value)?.service || '');
+              }}
+            >
+              <option value="">{t('individual.newStudent')}</option>
+              {others.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.first_name} {s.last_name}
+                  {s.service ? ` · ${s.service}` : ''}
+                  {s.coach ? ` · ${s.coach}` : ''}
+                  {s.status === 'inactive' ? ` (${t('individual.inactive')})` : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {picked ? (
+          <Field label={t('individual.service')}>
+            <ServiceSelect value={service || picked.service} prices={prices} onChange={setService} />
+          </Field>
+        ) : (
+          <StudentFields f={f} setF={setF} prices={prices} coaches={coaches} isNew autoFocus={others.length === 0} onCoachOk={setCoachOk} />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+// Editing an individual student (from the sheet's row menu or the student's profile).
+export function IndividualModal({ student, onClose }) {
+  const t = useT();
+  const act = useAction();
+  const { prices, coaches } = useIndividualOptions();
+  const [coachOk, setCoachOk] = useState(true);
+  const [f, setF] = useState({ ...student });
+  const save = async () => {
+    if (await act(() => saveIndividual(f), t('common.saved'))) onClose();
+  };
+  return (
+    <Modal
+      title={t('individual.edit')}
+      onClose={onClose}
+      width={560}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" onClick={save} disabled={!f.first_name?.trim() || !f.last_name?.trim() || !f.service || !coachOk}>
             {t('common.save')}
           </Button>
         </>
       }
     >
-      <div className="grid-2">
-        <Field label={t('students.firstName')}>
-          <input className="input" autoFocus value={f.first_name || ''} onChange={set('first_name')} />
-        </Field>
-        <Field label={t('students.lastName')}>
-          <input className="input" value={f.last_name || ''} onChange={set('last_name')} />
-        </Field>
-        <Field label={t('individual.parentFirstName')}>
-          <input className="input" value={f.parent_first_name || ''} onChange={set('parent_first_name')} />
-        </Field>
-        <Field label={t('individual.phone')}>
-          <input className="input" value={f.parent_phone || ''} onChange={set('parent_phone')} />
-        </Field>
-        <Field label={t('individual.birthYear')}>
-          <input className="input" type="number" min="1990" max="2100" placeholder="2015" value={f.birth_year || ''} onChange={set('birth_year')} />
-        </Field>
-        <Field label={t('individual.group')}>
-          {/* Not a real group: every individual student carries this tag. */}
-          <select className="select" value="individual" disabled>
-            <option value="individual">{t('individual.groupTag')}</option>
-          </select>
-        </Field>
-        <Field label={t('individual.coach')}>
-          <select className="select" value={f.coach || ''} onChange={set('coach')}>
-            <option value="">{t('individual.noCoach')}</option>
-            {coachList.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('individual.service')}>
-          <select className="select" value={f.service || ''} onChange={set('service')}>
-            {INDIVIDUAL_SERVICES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-                {prices[s] != null ? ` — ${Number(prices[s]).toLocaleString('en-US')}` : ''}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('individual.startMonth')} hint={isNew ? t('individual.startHint') : ''}>
-          <input className="input" type="date" value={f.join_date || ''} onChange={set('join_date')} />
-        </Field>
-        {!isNew && (
-          <Field label={t('individual.status')}>
-            <select className="select" value={f.status} onChange={set('status')}>
-              <option value="active">{t('individual.active')}</option>
-              <option value="inactive">{t('individual.inactive')}</option>
-            </select>
-          </Field>
-        )}
-      </div>
+      <StudentFields f={f} setF={setF} prices={prices} coaches={coaches} isNew={false} onCoachOk={setCoachOk} />
     </Modal>
   );
 }
