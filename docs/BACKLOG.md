@@ -8,6 +8,47 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
+## Server control from the CortixSoft Telegram bot (maintenance buttons)
+
+**Added:** 2026-12-04 · **Status:** idea · **Size:** medium
+
+### What we want
+Run the everyday server maintenance from the existing CortixSoft alert bot instead of opening
+SSH: a menu with buttons that shows the state of the server and runs a few safe tools.
+
+### Buttons (first version)
+- **Status:** service up/down, version (git commit), uptime, schema version, CPU/RAM, free disk,
+  size of the database, of the encrypted copies and of the backups.
+- **Clients:** how many online / late / silent right now; open problems; late encrypted copies.
+- **Logs:** the last 20 warning/error lines of the service (secrets masked).
+- **Backup now:** make a server database backup and report its size.
+- **Restart service** and **Deploy latest** (the existing `deploy.sh`: tests, panel build,
+  pre-deploy backup, restart, health check) — both behind a confirm button.
+- **Disk clean-up preview:** what the retention jobs would delete; run only after confirm.
+
+### Safety rules (must have)
+- Answers **only the owner's Telegram user id** (and only in the private chat), never a group or
+  anyone who finds the bot. Every other sender gets no reply.
+- Dangerous actions (restart, deploy, clean-up) need a **second step**: a confirm button that
+  expires after 60 s, plus a fresh 6-digit code from the panel's 2FA app.
+- **Fixed menu only**: buttons map to a short list of built-in actions; never a free-text shell
+  command, never "run anything".
+- No secrets in messages: no tokens, keys, client IPs, passwords; logs are masked.
+- Every action is written to the server's audit log (who, what, when, result) and echoed to the chat.
+- Rate limit (e.g. 10 actions / 10 min); the bot keeps working if the panel is down, and the
+  panel keeps working if Telegram is down.
+- Anyone who takes over the owner's Telegram account gets these buttons: turn on Telegram's
+  two-step password; keep "deploy" and "restart" behind the 2FA code.
+
+### Notes
+- The bot token already lives on the VPS (`/etc/fcm-server/env`); today the bot only sends.
+  This adds receiving (long polling, no open port needed) inside the fcm-server process, or a
+  small separate service with fewer rights.
+- Restart/deploy from inside the service needs a helper (a systemd unit or a sudo rule limited
+  to exactly those scripts) so the bot never gets general root.
+
+---
+
 ## Put Cloudflare (free plan) in front of *.cortixsoft.com
 
 **Added:** 2026-12-04 · **Status:** idea, to evaluate · **Size:** small (DNS move + TLS settings)
