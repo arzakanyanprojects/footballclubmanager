@@ -225,3 +225,29 @@ test('memory stays flat for a 100 MB source', { timeout: 300000 }, async () => {
   assert.equal(n, r.plainBytes);
   assert.equal(h.digest('hex'), r.plainSha256);
 });
+
+test('encryptDatabaseFile with an aborted signal rejects with ABORTED and leaves no file; unaborted output is unchanged', async () => {
+  const src = path.join(tmp, 'abort.src');
+  const dst = path.join(tmp, 'abort.fcmbak');
+  fs.writeFileSync(src, crypto.randomBytes(300000));
+  const ctrl = new AbortController();
+  ctrl.abort();
+  await rejectsCode(F.encryptDatabaseFile({
+    srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), chunkSize: 4096, allowTestKey: true, signal: ctrl.signal,
+  }), 'ABORTED');
+  assert.equal(fs.existsSync(dst), false);
+  // aborted between frames of a longer run
+  const c2 = new AbortController();
+  const p = F.encryptDatabaseFile({
+    srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), chunkSize: 4096, allowTestKey: true, signal: c2.signal,
+  });
+  setImmediate(() => c2.abort());
+  await rejectsCode(p, 'ABORTED');
+  assert.equal(fs.existsSync(dst), false);
+  // a live signal changes nothing
+  const ok = await F.encryptDatabaseFile({
+    srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), chunkSize: 4096, allowTestKey: true, signal: new AbortController().signal,
+  });
+  assert.equal(sha(await decryptAll(dst)), sha(fs.readFileSync(src)));
+  assert.equal(ok.plainBytes, 300000);
+});

@@ -308,7 +308,7 @@ test('no secrets reach the renderer: copies config is stripped by forScreens; di
 
 test('uses the plain snapshot without the local-backup bookkeeping, and the master key is not pinned', () => {
   const main = read('electron/main.js');
-  assert.match(main, /backups\.snapshotQuiet\(file\)/);
+  assert.match(main, /backups\.snapshotQuiet\(file, \{ fsync: false \}\)/);
   assert.equal(config.MASTER_KID, '');
 });
 
@@ -318,4 +318,49 @@ test('both languages have the copy line, with the time placeholder', async () =>
     assert.ok(dictionaries[lang]['diag.copyNone'], lang);
     assert.match(dictionaries[lang]['diag.copyLast'], /\{time\}/, lang);
   }
+});
+
+test('saveConfig throwing rolls the in-memory copies change back (an unsaved data key is never used)', () => {
+  const e = makeWiring({ config: { pcId: 'p', telemetry: { token: 't' }, copies: { familyPcId: 'p', keySent: true } } });
+  e.w.start();
+  let fail = true;
+  const cfg = e.cfg;
+  const w2 = createCopiesWiring({
+    master: crypto.randomBytes(32), url: 'https://x.example', dir: path.join(tmp, 'rb'),
+    getConfig: () => cfg, saveConfig: () => { if (fail) throw new Error('disk'); }, snapshot: () => {}, isBlocked: () => false,
+    createUploader: (d) => { e.d2 = d; return fakeUploader(); },
+  });
+  w2.start();
+  const before = cfg.copies;
+  assert.throws(() => e.d2.saveCopies({ dataKey: 'NEWKEY' }), /disk/);
+  assert.equal(cfg.copies, before);
+  assert.equal(cfg.copies.dataKey, undefined);
+  fail = false;
+  e.d2.saveCopies({ dataKey: 'NEWKEY' });
+  assert.equal(cfg.copies.dataKey, 'NEWKEY');
+});
+
+test('key-family change also resets the uploader memory, so stop() cannot write the old lastAt back', async () => {
+  let reset = 0;
+  const up = fakeUploader({ resetLast() { reset++; up.st.lastAt = null; up.st.lastBytes = null; } });
+  up.st.lastAt = 7; up.st.lastBytes = 8;
+  const e = makeWiring({ uploader: up, config: { pcId: 'old', telemetry: { token: 't' }, copies: { familyPcId: 'old', dataKey: 'AAAA', wrappedDk: 'BBBB', dkId: 'ab'.repeat(8), lastAt: 7, lastBytes: 8 } } });
+  e.w.start();
+  e.cfg.pcId = 'new';
+  e.deps().getToken();
+  assert.equal(reset, 1);
+  await e.w.stop();
+  assert.equal(e.cfg.copies.lastAt, null);
+});
+
+test('main.js: diagnostics off stops copies; restore clears copies-tmp in its own try/catch; liveSize and fsync:false are wired; DAMAGED is reported', () => {
+  const main = read('electron/main.js');
+  const h = main.slice(main.indexOf("handle('diagnostics:set'"), main.indexOf("handle('diagnostics:set'") + 500);
+  assert.match(h, /copies\?\.setPolicy\(\{ enabled: false \}\)/);
+  assert.match(main, /try \{\s*fs\.rmSync\(path\.join\(userDir\(\), 'copies-tmp'\)[\s\S]{0,80}\} catch/);
+  assert.match(main, /snapshotQuiet\(file, \{ fsync: false \}\)/);
+  assert.match(main, /liveSize,/);
+  assert.match(main, /damagedStatus\(\)/);
+  const { damagedStatus } = require('../electron/copies/wiring');
+  assert.equal(copyFields(damagedStatus()).lastVpsCopyError, 'DAMAGED');
 });

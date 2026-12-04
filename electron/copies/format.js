@@ -93,9 +93,13 @@ async function writeAll(fh, buf) {
 
 // Streams srcFile -> gzip (one member) -> authenticated frames -> dstFile, fsyncs dstFile and does NOT rename it
 // (the caller does). dstFile is removed on any error. Resolves with the ciphertext size / sha256 and the plaintext
-// size / sha256 (what the trailer records).
-async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunkSize = DEFAULT_CHUNK, allowTestKey = false }) {
+// size / sha256 (what the trailer records). An optional AbortSignal ends it with code ABORTED (dstFile removed).
+async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunkSize = DEFAULT_CHUNK, allowTestKey = false, signal = null }) {
   let fh = null;
+  // checked between frames: a stop() must really end a long encryption run
+  const checkAbort = () => {
+    if (signal && signal.aborted) throw Object.assign(new Error('aborted'), { code: 'ABORTED' });
+  };
   try {
     // inside the try: a bad argument must not leave an old dstFile behind either
     checkKey32(dataKey, 'dataKey');
@@ -115,12 +119,14 @@ async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunk
       size += buf.length;
       await writeAll(fh, buf);
     };
+    checkAbort();
     await emit(header);
 
     const plainSha = crypto.createHash('sha256');
     let plainBytes = 0;
     async function* source() {
       for await (const part of fs.createReadStream(srcFile)) {
+        checkAbort();
         plainSha.update(part);
         plainBytes += part.length;
         yield part;
@@ -131,6 +137,7 @@ async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunk
 
     let index = 0;
     const frame = async (flag, piece) => {
+      checkAbort();
       if (index >= 0xffffffff) throw new Error('too many frames');
       await emit(sealFrame(chunkKey, header, noncePrefix, index, flag, piece));
       index += 1;
@@ -141,6 +148,7 @@ async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunk
     let parts = [];
     let held = 0;
     for await (const part of gz) {
+      checkAbort();
       parts.push(part);
       held += part.length;
       if (held <= chunkSize) continue;

@@ -26,7 +26,7 @@ const { createConfigStore } = require('./configStore');
 const { createTelemetry } = require('./telemetry/runtime');
 const { createDbQueue, createFileQueue } = require('./telemetry/queue');
 const { fetchJoinSecret } = require('./telemetry/hostSecret');
-const { createCopiesWiring } = require('./copies/wiring');
+const { createCopiesWiring, damagedStatus } = require('./copies/wiring');
 const copiesConfig = require('./copies/config');
 
 // Lets a second copy run on the same PC with its own data (useful for testing host + client together).
@@ -153,6 +153,7 @@ let lastStop = null;
 let dbDamaged = false;
 let verifyNext = false; // check the database again at the next start (after a restore)
 let copies = null; // encrypted copies (main computer only; null while the master key is not pinned)
+let copiesPinned = false; // a master key is pinned: copies would run, so a damaged database is worth a status code
 let copiesStopping = Promise.resolve(); // the uploader's stop, bounded to 500 ms (a restore waits for it)
 
 function stopBackend() {
@@ -345,7 +346,7 @@ function startTelemetry(role) {
       },
       runInfo: () => startInfo,
       onPolicy: (p) => copies?.setPolicy(p), // the server's say on encrypted copies, from the status reply
-      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups, copies: copies?.status() || null } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null, hostAddress: config.hostAddress || null }),
+      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups, copies: copies?.status() || (copiesPinned && dbDamaged ? damagedStatus() : null) } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null, hostAddress: config.hostAddress || null }),
       getJoinSecretFromHost: () => fetchJoinSecret({ host: config.hostAddress, port: config.hostPort, key: config.accessKey }),
     });
   } catch {}
@@ -353,6 +354,15 @@ function startTelemetry(role) {
 
 // Encrypted copies of the database (main computer). With no master key pinned nothing is built. A failure never
 // reaches the app; the first copy comes 30+ s later, and only after the server's policy says enabled.
+// Size of the live database (main file + -wal), so a too-big one is refused before any snapshot is made.
+function liveSize() {
+  let total = 0;
+  for (const suffix of ['', '-wal']) {
+    try { total += fs.statSync(dbFile() + suffix).size; } catch (err) { if (!suffix) return null; }
+  }
+  return total;
+}
+
 function startCopies() {
   try {
     let master = null;
@@ -361,6 +371,7 @@ function startCopies() {
     } catch (err) {
       logger.error('copies', 'master key not usable', err); // a bad pin: copies stay off
     }
+    copiesPinned = !!master;
     if (!master || dbDamaged) return;
     copies = createCopiesWiring({
       master,
@@ -370,8 +381,9 @@ function startCopies() {
       saveConfig,
       snapshot: (file) => {
         if (!backups) throw new Error('NO_BACKUPS');
-        backups.snapshotQuiet(file); // the same VACUUM INTO, not counted as a local backup
+        backups.snapshotQuiet(file, { fsync: false }); // VACUUM INTO, not counted as a local backup; deleted right after
       },
+      liveSize,
       isBlocked: () => dbDamaged,
       onError: (err) => logger.error('copies', 'failed', err),
     });
@@ -956,7 +968,11 @@ function registerIpc() {
 
   // Diagnostics (Settings): on/off and the state of the reporting. Reports about the page's own errors arrive as «telemetry:uiError».
   handle('diagnostics:get', () => ({ ...telemetry.diagnosticsGet(), ...copyDiag() }));
-  handle('diagnostics:set', async (_e, opts) => ({ ...(await telemetry.diagnosticsSet(opts)), ...copyDiag() }));
+  handle('diagnostics:set', async (_e, opts) => {
+    // Diagnostics off = no copies either, right now (aborts an upload in flight); the next status reply re-enables them
+    if (!(opts && opts.enabled)) copies?.setPolicy({ enabled: false });
+    return { ...(await telemetry.diagnosticsSet(opts)), ...copyDiag() };
+  });
   ipcMain.on('telemetry:uiError', (_e, p) => telemetry.uiError(p));
 
   handle('host:newKey', () => {
@@ -1063,7 +1079,11 @@ function registerIpc() {
         stopBackend();
         // No copy may be in flight (or leave a snapshot of the old database) while the files are swapped.
         await copiesStopping;
-        fs.rmSync(path.join(userDir(), 'copies-tmp'), { recursive: true, force: true });
+        try {
+          fs.rmSync(path.join(userDir(), 'copies-tmp'), { recursive: true, force: true });
+        } catch (err) {
+          logger.error('restore', 'copies-tmp not cleared', err); // never fails a restore
+        }
         if (raw) {
           const base = path.join(dir, `fcmanager-${stamp()}-before-restore.db`);
           for (const suffix of ['', '-wal']) {

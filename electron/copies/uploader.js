@@ -25,9 +25,10 @@ const UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const KEY_TIMEOUT_MS = 30 * 1000;
 const MAX_REPLY_BYTES = 65536;
 const SHRUNK_RATIO = 0.5;
+const BIG_HOLD_MS = 6 * 3600 * 1000; // a too-big database is looked at again only this often
 
-// Outcome of one request that is not a plain success. kind: 'fail' (error code + ladder), 'quiet' (wait, no
-// error shown), 'off' (server says copies are off), 'abort' (we cancelled it ourselves).
+// Outcome of one request that is not a plain success. kind: 'fail' (error code + ladder), 'big' (TOO_BIG, own 6 h
+// wait), 'quiet' (wait, no error shown), 'off' (server says copies are off), 'abort' (we cancelled it ourselves).
 class Stop extends Error {
   constructor(kind, code, waitMs) {
     super(code || kind);
@@ -91,6 +92,7 @@ async function rmRetry(file) {
 function createCopyUploader(deps) {
   const {
     url, dir, masterPublic, getToken, loadCopies, saveCopies, snapshot, isBlocked,
+    liveSize = () => null, // size of the live database files (main + -wal), checked BEFORE a snapshot is taken
     fetchImpl = (typeof fetch === 'function' ? fetch : null),
     now = Date.now,
     setTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && t.unref) t.unref(); return t; },
@@ -125,6 +127,8 @@ function createCopyUploader(deps) {
   let changeSeq = 0;
   let dkId = /^[0-9a-f]{16}$/.test(saved.dkId || '') ? saved.dkId : null;
   let fails = 0;
+  let netFails = 0; // consecutive NETWORK failures of the upload itself
+  let keyResent = false; // the key is sent again once per start (a server that lost it recovers)
   let hold = { from: 0, until: 0 }; // no run before `until`; `from` detects a clock that went back
 
   const emit = () => { try { onState(state()); } catch {} };
@@ -214,6 +218,12 @@ function createCopyUploader(deps) {
     saveCopies({ keySent: true });
   }
 
+  // a new key family: the old copy's time and size no longer describe it (and must not be written back)
+  function resetLast() {
+    lastAt = null;
+    lastBytes = null;
+  }
+
   // -- data key ---------------------------------------------------------------------------------
   // Returns the persisted copies record with a usable key + wrapped key (made and saved BEFORE any request).
   function ensureKey() {
@@ -226,6 +236,7 @@ function createCopyUploader(deps) {
       dataKey = format.makeDataKey();
       patch.dataKey = dataKey.toString('base64');
       family = true;
+      resetLast();
     }
     let wrapped = null;
     try { wrapped = Buffer.from(String(c.wrappedDk || ''), 'base64'); } catch {}
@@ -248,14 +259,15 @@ function createCopyUploader(deps) {
   // -- one run ----------------------------------------------------------------------------------
   const unique = () => `copy-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
 
-  function sweep() {
+  // all=true at start: the single-instance lock means nothing in the folder can be in use
+  function sweep(all = false) {
     try {
       const t = now();
       for (const name of fs.readdirSync(dir)) {
         const f = path.join(dir, name);
         try {
           const st = fs.statSync(f);
-          if (st.isFile() && t - st.mtimeMs > STALE_MS) fs.rmSync(f, { force: true });
+          if (st.isFile() && (all || t - st.mtimeMs > STALE_MS)) fs.rmSync(f, { force: true });
         } catch {}
       }
     } catch {}
@@ -270,7 +282,10 @@ function createCopyUploader(deps) {
 
   async function copyOnce(token) {
     const { copies, dataKey } = ensureKey();
-    if (!copies.keySent) await putKey(copies, token);
+    if (!copies.keySent || !keyResent) {
+      await putKey(copies, token);
+      keyResent = true;
+    }
     if (quitting()) throw new Stop('abort');
 
     const id = unique();
@@ -278,6 +293,9 @@ function createCopyUploader(deps) {
     const enc = path.join(dir, `${id}.fcmbak`);
     const seq = changeSeq; // a change after this point needs another copy
     try {
+      let live = null;
+      try { live = liveSize(); } catch {}
+      if (Number.isFinite(live) && live > defaults.MAX_SNAPSHOT_BYTES) throw new Stop('big', 'TOO_BIG');
       fs.mkdirSync(dir, { recursive: true });
       try {
         snapshot(plain);
@@ -286,16 +304,19 @@ function createCopyUploader(deps) {
       }
       let plainSize;
       try { plainSize = fs.statSync(plain).size; } catch { throw new Stop('fail', 'SNAPSHOT'); }
-      if (plainSize > defaults.MAX_SNAPSHOT_BYTES) throw new Stop('fail', 'TOO_BIG');
+      if (plainSize > defaults.MAX_SNAPSHOT_BYTES) throw new Stop('big', 'TOO_BIG');
       if (quitting()) throw new Stop('abort');
 
       let enc1;
+      const slot = { ctrl: new AbortController(), why: null };
+      current = slot; // stop() / policy off abort the encryption run too
       try {
-        enc1 = await format.encryptDatabaseFile({ srcFile: plain, dstFile: enc, dataKey, kid, dkId: copies.dkId, allowTestKey });
+        enc1 = await format.encryptDatabaseFile({ srcFile: plain, dstFile: enc, dataKey, kid, dkId: copies.dkId, allowTestKey, signal: slot.ctrl.signal });
       } catch {
-        throw new Stop('fail', 'ENCRYPT');
+        throw new Stop(slot.why ? 'abort' : 'fail', slot.why ? null : 'ENCRYPT');
       } finally {
         rm(plain); // plaintext never stays on disk
+        if (current === slot) current = null;
       }
       if (quitting()) throw new Stop('abort');
 
@@ -317,7 +338,17 @@ function createCopyUploader(deps) {
         timeoutMs: uploadTimeoutMs,
       });
 
-      let r = await upload();
+      let r;
+      try {
+        r = await upload();
+        netFails = 0;
+      } catch (err) {
+        if (err instanceof Stop && err.code === 'NETWORK' && ++netFails >= 2) {
+          netFails = 0;
+          try { saveCopies({ keySent: false }); } catch {} // the server may have lost the key: send it again
+        }
+        throw err;
+      }
       if (r.status === 422 && errCode(r) === 'KEY_UNKNOWN') { // fallback: the key was not stored; once
         await putKey(copies, token);
         r = await upload();
@@ -357,6 +388,7 @@ function createCopyUploader(deps) {
     } catch (err) {
       if (!(err instanceof Stop)) failed('INTERNAL');
       else if (err.kind === 'fail') failed(err.code, err.waitMs);
+      else if (err.kind === 'big') { lastError = 'TOO_BIG'; holdFor(BIG_HOLD_MS); } // own wait, not the ladder
       else if (err.kind === 'quiet') holdFor(err.waitMs); // 429 / BUSY: wait, nothing to show
       else if (err.kind === 'off') { enabled = false; lastError = null; } // until the policy says enabled again
       // 'abort': we cancelled it ourselves (policy off, stop): quiet
@@ -396,7 +428,8 @@ function createCopyUploader(deps) {
       if (dormant || started) return;
       started = true;
       stopped = false;
-      sweep();
+      sweep(true);
+      keyResent = false;
       schedule();
     },
     async stop() {
@@ -422,6 +455,10 @@ function createCopyUploader(deps) {
         if (!enabled) abortCurrent('policy');
         emit();
       } catch {}
+    },
+    resetLast() {
+      resetLast();
+      emit();
     },
     state,
   };

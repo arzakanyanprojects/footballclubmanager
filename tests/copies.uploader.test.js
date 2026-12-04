@@ -442,7 +442,7 @@ test('plain size < 50 % of the last upload -> X-Copy-Shrunk: 1', async () => {
   await c.server.close();
 });
 
-test('hard kill simulation: leftovers older than 1 h are swept at start, fresh ones kept, live db untouched', async () => {
+test('hard kill simulation: every leftover is swept at start, live db untouched', async () => {
   const c = await setup({ noStart: true });
   fs.mkdirSync(c.dir, { recursive: true });
   const old = path.join(c.dir, 'copy-1-aaaa.db');
@@ -456,12 +456,12 @@ test('hard kill simulation: leftovers older than 1 h are swept at start, fresh o
   fs.utimesSync(fresh, fresh30, fresh30);
   const dbBefore = c.plainSha();
   c.up.start();
-  assert.deepEqual(c.files().sort(), ['copy-2-cccc.fcmbak']);
+  assert.deepEqual(c.files(), []);
   c.up.setPolicy({ enabled: true });
   await firstUpload(c);
   assert.equal(c.plainSha(), dbBefore);
   assert.equal(sha(await decryptCopy(c, c.server.copies[0])), dbBefore);
-  assert.ok(c.files().every((f) => f === 'copy-2-cccc.fcmbak'));
+  assert.deepEqual(c.files(), []);
   await c.server.close();
 });
 
@@ -597,5 +597,87 @@ test('ticks never overlap: one upload at a time', async () => {
   release();
   await p;
   assert.equal(c.server.copies.length, 1);
+  await c.server.close();
+});
+
+test('live database over 150 MB: TOO_BIG without a snapshot, looked at again only after 6 h (not the retry ladder)', async () => {
+  let size = config.MAX_SNAPSHOT_BYTES + 1;
+  let asked = 0;
+  const c = await setup({ noStart: true });
+  await c.up.stop();
+  const up = c.make({ liveSize: () => { asked++; return size; } });
+  up.start(); up.setPolicy({ enabled: true }); up.markChanged();
+  await c.tick(30000);
+  assert.equal(up.state().lastError, 'TOO_BIG');
+  assert.equal(c.snapshots, 0);
+  assert.equal(c.server.reqs.filter((r) => r.url === '/v1/copies').length, 0);
+  assert.deepEqual(c.files(), []);
+  assert.equal(asked, 1);
+  await c.tick(3600 * 1000); // past the whole ladder, still held
+  await c.tick(3600 * 1000);
+  assert.equal(asked, 1);
+  size = 1000;
+  await c.tick(4 * 3600 * 1000 + 1000);
+  assert.equal(asked, 2);
+  assert.equal(c.server.copies.length, 1);
+  assert.equal(up.state().lastError, null);
+  await c.server.close();
+});
+
+test('the key is sent again once per uploader start, and after 2 consecutive NETWORK failures of the upload', async () => {
+  const c = await setup();
+  await firstUpload(c);
+  assert.equal(c.server.keyReqs().length, 1);
+  c.clock.t += 400000;
+  c.up.markChanged();
+  await c.tick(30000);
+  assert.equal(c.server.keyReqs().length, 1, 'not again within one start');
+  await c.up.stop();
+  const up2 = c.make();
+  up2.start(); up2.setPolicy({ enabled: true }); up2.markChanged();
+  await c.tick(30000);
+  assert.equal(c.server.keyReqs().length, 2, 'once per start, before the first upload');
+  assert.ok(c.server.reqs.indexOf(c.server.keyReqs()[1]) < c.server.reqs.lastIndexOf(c.server.uploads().at(-1)));
+  // two network failures in a row on the upload -> keySent false -> key again
+  c.clock.t += 400000;
+  up2.markChanged();
+  c.server.uploadHooks.push((req, res) => { res.socket.destroy(); return true; });
+  c.server.uploadHooks.push((req, res) => { res.socket.destroy(); return true; });
+  await c.tick(30000);
+  assert.equal(c.store.keySent, true);
+  await c.tick(60000);
+  assert.equal(c.store.keySent, false);
+  await c.tick(300000);
+  assert.equal(c.server.keyReqs().length, 3);
+  assert.equal(c.store.keySent, true);
+  await c.server.close();
+});
+
+test('stop() ends an encryption run: no upload, no files, plaintext gone', async () => {
+  const c = await setup({ dbBytes: 3_000_000 });
+  c.up.markChanged();
+  const t = c.tick(30000);
+  await waitFor(() => c.snapshots === 1);
+  await c.up.stop();
+  await t.catch(() => {});
+  assert.equal(c.server.uploads().length, 0);
+  assert.deepEqual(c.files(), []);
+  assert.equal(c.up.state().lastError, null);
+  await c.server.close();
+});
+
+test('start() sweeps every file in the temp folder, even fresh ones; later sweeps keep the 1 h rule', async () => {
+  const c = await setup({ noStart: true });
+  fs.mkdirSync(c.dir, { recursive: true });
+  fs.writeFileSync(path.join(c.dir, 'copy-9-zzzz.db'), 'x');
+  c.up.start();
+  assert.deepEqual(c.files(), []);
+  c.up.setPolicy({ enabled: true });
+  c.up.markChanged();
+  const keep = path.join(c.dir, 'copy-9-keep.db');
+  fs.writeFileSync(keep, 'x');
+  fs.utimesSync(keep, new Date(c.clock.t), new Date(c.clock.t)); // the test clock is not the real one
+  await c.tick(30000);
+  assert.deepEqual(c.files(), ['copy-9-keep.db'], 'a fresh file is kept by the after-run sweep');
   await c.server.close();
 });

@@ -9,7 +9,7 @@ const SAVE_DELAY_MS = 5000; // lastAt / lastBytes are written at most this often
 
 function createCopiesWiring(deps) {
   const {
-    master, url, dir, getConfig, saveConfig, snapshot, isBlocked, allowTestKey = false,
+    master, url, dir, getConfig, saveConfig, snapshot, isBlocked, liveSize, allowTestKey = false,
     createUploader = createCopyUploader,
     now = Date.now,
     setTimer = (fn, ms) => { const t = setTimeout(fn, ms); if (t && t.unref) t.unref(); return t; },
@@ -28,8 +28,14 @@ function createCopiesWiring(deps) {
   // config.copies is the only place the data key lives (power-safe write, never sent to a screen).
   function saveCopies(patch) {
     const c = cfg();
-    c.copies = { ...(c.copies || {}), ...patch };
-    saveConfig();
+    const before = c.copies;
+    c.copies = { ...(before || {}), ...patch };
+    try {
+      saveConfig();
+    } catch (err) {
+      c.copies = before; // not on disk: an unsaved data key must never be used
+      throw err;
+    }
   }
 
   // The data key family belongs to one telemetry identity: after a new pcId (role / club change) a NEW key is made, the
@@ -41,6 +47,7 @@ function createCopiesWiring(deps) {
     if (cur.familyPcId === c.pcId) return;
     if (cur.familyPcId && (cur.dataKey || cur.wrappedDk)) {
       saveCopies({ dataKey: '', wrappedDk: '', dkId: '', keySent: false, lastPlainBytes: 0, lastAt: null, lastBytes: null, familyPcId: c.pcId });
+      if (uploader && uploader.resetLast) guard(() => uploader.resetLast()); // its memory must not write the old values back
     } else {
       saveCopies({ familyPcId: c.pcId });
     }
@@ -94,6 +101,7 @@ function createCopiesWiring(deps) {
           saveCopies,
           snapshot,
           isBlocked,
+          liveSize,
           onState,
         });
         uploader.start();
@@ -149,4 +157,8 @@ function createCopiesWiring(deps) {
   return api;
 }
 
-module.exports = { createCopiesWiring, SAVE_DELAY_MS };
+// Status fields when copies would be active (master key pinned) but the live database is damaged: no uploader is
+// built, yet the server should still hear why there is no copy.
+const damagedStatus = () => ({ enabled: false, lastAt: null, lastBytes: null, lastError: 'DAMAGED', changedSinceAt: null, dkId: null });
+
+module.exports = { createCopiesWiring, SAVE_DELAY_MS, damagedStatus };
