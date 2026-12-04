@@ -451,7 +451,8 @@ function AddIndividualModal({ month, rows, students, prices, coaches, onClose })
   const t = useT();
   const act = useAction();
   const inMonth = new Set(rows.filter((r) => r.package).map((r) => r.id));
-  const others = students.filter((s) => !inMonth.has(s.id));
+  const canEdit = useAuth().can('individual.edit');
+  const others = students.filter((s) => !inMonth.has(s.id) && (canEdit || s.status === 'active'));
   const [pick, setPick] = useState('');
   const picked = others.find((s) => String(s.id) === pick);
   const [service, setService] = useState('');
@@ -509,7 +510,11 @@ function AddIndividualModal({ month, rows, students, prices, coaches, onClose })
         )}
         {picked ? (
           <Field label={t('individual.service')}>
-            <ServiceSelect value={service || picked.service} prices={prices} onChange={setService} />
+            {canEdit ? (
+              <ServiceSelect value={service || picked.service} prices={prices} onChange={setService} />
+            ) : (
+              <input className="input" value={picked.service || ''} disabled />
+            )}
           </Field>
         ) : (
           <StudentFields f={f} setF={setF} prices={prices} coaches={coaches} isNew autoFocus={others.length === 0} onCoachOk={setCoachOk} />

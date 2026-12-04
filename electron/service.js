@@ -1393,10 +1393,10 @@ function createService(db, { onWrite, getNotify } = {}) {
           // one contract, and a typo can give two families one number).
           const existing =
             (p.contract_no &&
-              one('SELECT * FROM students WHERE contract_no = :c AND ulower(first_name) = ulower(:f)', { c: str(p.contract_no), f: str(p.first_name) })) ||
+              one('SELECT * FROM students WHERE contract_no = :c AND ulower(first_name) = ulower(:f) AND individual = 0', { c: str(p.contract_no), f: str(p.first_name) })) ||
             one(
               `SELECT * FROM students WHERE ulower(first_name) = ulower(:f) AND ulower(last_name) = ulower(:l)
-                 AND IFNULL(birth_date, '') = IFNULL(:b, '')`,
+                 AND IFNULL(birth_date, '') = IFNULL(:b, '') AND individual = 0`,
               { f: str(p.first_name), l: str(p.last_name), b: str(p.birth_date) }
             );
           if (existing) {
@@ -2008,7 +2008,7 @@ function createService(db, { onWrite, getNotify } = {}) {
           { id: before.id, fee: prices[service], service, month }
         );
       const had = one(`SELECT id FROM charges WHERE student_id = :id AND kind = 'monthly' AND period = :month`, { id: before.id, month });
-      const chargeId = addIndividualPackage(before.id, month, ctx);
+      const chargeId = had?.id ?? addIndividualPackage(before.id, month, ctx);
       if (!chargeId) throw new AppError('AMOUNT_REQUIRED'); // a package price of 0: nothing to add
       if (!had) log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month} (${service})`, before.id, { period: month });
       return { id: before.id, chargeId };
