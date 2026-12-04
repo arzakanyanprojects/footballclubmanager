@@ -93,7 +93,7 @@ const PUBLIC = new Set(['auth.status', 'auth.login', 'settings.get']);
 // Open to anyone signed in.
 const SELF = new Set(['auth.logout', 'auth.changePassword', 'locks.acquire', 'locks.heartbeat', 'locks.release', 'locks.list']);
 // Admins only.
-const ADMIN = /^(users|roles)\./;
+const ADMIN = /^(users|roles|features)\./;
 
 const hashPassword = (password) => {
   const salt = crypto.randomBytes(16).toString('hex');

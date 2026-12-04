@@ -5,6 +5,7 @@ import { rpc, fmtDateTime, DataVersion } from '../lib';
 import { Badge, BrandLogo, Button, Field, Loading, Modal, Segmented, useAction, useClub, useConfirm, useToast } from './ui';
 import HostUnreachable from './HostUnreachable';
 import CATALOG from '../../electron/permissions.json';
+import { FEATURES, useFeatures } from '../features';
 
 // Every permission, by menu (the same list as electron/auth.js): «students.view», «payments.delete»…
 export const PERM_SECTIONS = CATALOG.sections.map((s) => ({ id: s.id, perms: s.perms.map((p) => `${s.id}.${p}`) }));
@@ -181,6 +182,7 @@ function LoginScreen({ onDone }) {
 // ------------------------------------------------------------------ Settings → Users
 export function UsersSettings() {
   const t = useT();
+  const featureOn = useFeatures();
   const auth = useAuth();
   const act = useAction();
   const confirm = useConfirm();
@@ -330,7 +332,7 @@ export function UsersSettings() {
                 {roles.map((r) => (
                   <tr key={r.id}>
                     <td className="strong">{r.name}</td>
-                    <td className="small muted">{sectionsSummary(t, new Set(r.perms))}</td>
+                    <td className="small muted">{sectionsSummary(t, new Set(r.perms), featureOn)}</td>
                     <td className="num">{r.user_count}</td>
                     <td className="actions">
                       <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
@@ -386,15 +388,16 @@ export function UsersSettings() {
 }
 
 // «Աշակերտներ 5/14 · Վճարումներ 3/15…» — the menus a set of ticks opens, with how many ticks in each.
-function sectionsSummary(t, set) {
+function sectionsSummary(t, set, featureOn = () => true) {
   const parts = PERM_SECTIONS.map((s) => [s, s.perms.filter((p) => set.has(p)).length])
-    .filter(([, n]) => n > 0)
+    .filter(([s, n]) => n > 0 && (!FEATURES.some((f) => f.id === s.id) || featureOn(s.id)))
     .map(([s, n]) => `${t(`users.section_${s.id}`)} ${n}/${s.perms.length}`);
   return parts.join(' · ') || '—';
 }
 
 function UserModal({ user, roles, groups, onClose, onSaved }) {
   const t = useT();
+  const featureOn = useFeatures();
   const act = useAction();
   const isNew = !user.id;
   const [f, setF] = useState({
@@ -492,7 +495,7 @@ function UserModal({ user, roles, groups, onClose, onSaved }) {
                   ))}
                 </select>
               </Field>
-              <Field label={t('users.groups')} hint={t('users.groupsHint')}>
+              <Field label={t('users.groups')} hint={t(featureOn('schedule') ? 'users.groupsHint' : 'users.groupsHintNoSchedule')}>
                 <Segmented
                   value={scope ? 'some' : 'all'}
                   onChange={(v) => setScope(v === 'all' ? null : new Set())}
@@ -569,6 +572,7 @@ function RoleModal({ role, onClose, onSaved }) {
 // base: the role's ticks — the user's own changes are marked, with «Back to the role».
 export function PermsEditor({ value, onChange, base }) {
   const t = useT();
+  const featureOn = useFeatures();
   const [open, setOpen] = useState(() => new Set());
   const toggleOpen = (id) =>
     setOpen((o) => {
@@ -604,7 +608,8 @@ export function PermsEditor({ value, onChange, base }) {
           </>
         )}
       </div>
-      {PERM_SECTIONS.map((sec) => {
+      {/* A section switched off in Settings → Features is not shown; its ticks are kept as they are. */}
+      {PERM_SECTIONS.filter((sec) => !FEATURES.some((f) => f.id === sec.id) || featureOn(sec.id)).map((sec) => {
         const on = sec.perms.filter((p) => value.has(p)).length;
         const isOpen = open.has(sec.id);
         const secChanged = changed.some((p) => sec.perms.includes(p));

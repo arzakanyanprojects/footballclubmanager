@@ -42,6 +42,8 @@ module.exports = {
   "schedule.base": "Փոխվեց դասացուցակը",
   "schedule.copied": "Պատճենվեց դասացուցակը",
   "schedule.toAttendance": "Դասացուցակը փոխանցվեց հաճախումներին",
+  "feature.on": "Միացվեց բաժին",
+  "feature.off": "Անջատվեց բաժին",
   "student.linked": "Սաները կապվեցին",
   "student.unlinked": "Սաների կապը հեռացվեց",
   "student.transferred": "Սանը տեղափոխվեց",
