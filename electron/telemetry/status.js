@@ -54,10 +54,12 @@ function fileSize(file) {
 
 // deps: role 'host'|'client'; config { clubName, pcId }; appVersion; dbFile (host); backups ({ status() });
 // runMarkerInfo { startedAt (ms), lastStop: { unclean, at } | null }; clients (host: [{ pcId, appVersion, at }]);
-// hostReachable (client); queueSize; now(); statfs / windows / dataDir (tests, or a client that wants its disk size).
+// hostReachable / hostAddress (client: the main computer's address it connects to); queueSize; now();
+// statfs / windows / dataDir / interfaces (tests, or a client that wants its disk size).
 function collectStatus({
   role, config = {}, appVersion, dbFile = null, dataDir = null, backups = null, runMarkerInfo = null, clients = null,
-  hostReachable = null, queueSize = 0, now = Date.now, statfs = fs.statfsSync, windows = null,
+  hostReachable = null, hostAddress = null, queueSize = 0, now = Date.now, statfs = fs.statfsSync, windows = null,
+  interfaces = null,
 }) {
   const t = now();
   const s = {
@@ -66,6 +68,8 @@ function collectStatus({
     clubName: cut(config?.clubName, 200),
     pcName: pcLabel(role === 'host' ? 'host' : 'client', config?.pcId), // never a Windows computer name
     windows: cut(windows ?? defaultWindows(), 100),
+    // This PC's own addresses in the club's network: the panel matches a secondary PC's hostAddress to them.
+    localIps: localIps(interfaces),
   };
 
   const started = runMarkerInfo?.startedAt;
@@ -111,6 +115,7 @@ function collectStatus({
     }));
   } else {
     s.hostReachable = typeof hostReachable === 'boolean' ? hostReachable : null;
+    s.hostAddress = cut(hostAddress, 255);
   }
 
   const diskDir = dataDir || (s.role === 'host' && dbFile ? path.dirname(dbFile) : null);
@@ -123,6 +128,23 @@ function collectStatus({
     s.diskFreeBytes = free;
   }
   return s;
+}
+
+// IPv4 addresses of the network cards (no loopback), at most 8 (server limit). Never throws.
+function localIps(interfaces) {
+  try {
+    const all = interfaces || os.networkInterfaces();
+    const out = [];
+    for (const list of Object.values(all || {})) {
+      for (const a of list || []) {
+        const v4 = a && (a.family === 'IPv4' || a.family === 4);
+        if (v4 && !a.internal && typeof a.address === 'string' && !out.includes(a.address)) out.push(a.address);
+      }
+    }
+    return out.slice(0, 8);
+  } catch {
+    return [];
+  }
 }
 
 function defaultWindows() {

@@ -332,7 +332,7 @@ function startTelemetry(role) {
         return { clubHostId: config.hostId || '', clubName };
       },
       runInfo: () => startInfo,
-      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null }),
+      statusExtra: () => (role === 'host' ? { dbFile: dbFile(), backups } : { dataDir: dataDir(), hostReachable: remote ? remote.isOnline() : null, hostAddress: config.hostAddress || null }),
       getJoinSecretFromHost: () => fetchJoinSecret({ host: config.hostAddress, port: config.hostPort, key: config.accessKey }),
     });
   } catch {}
