@@ -28,14 +28,17 @@ export function FeaturesSettings() {
           {FEATURES.map((f) => {
             const enabled = on(f.id);
             return (
-              <label key={f.id} className="check" style={{ alignItems: 'flex-start', padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface-2)' }}>
-                <input type="checkbox" checked={enabled} onChange={(e) => set(f, e.target.checked)} style={{ marginTop: 3 }} />
-                <f.icon size={18} style={{ flex: 'none', marginTop: 1 }} />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <label key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer', padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', background: 'var(--surface-2)' }}>
+                <f.icon size={18} style={{ flex: 'none' }} />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
                   <span className="strong">
                     {t(f.label)} <span className="muted small">· {t(enabled ? 'features.on' : 'features.off')}</span>
                   </span>
                   <span className="muted small">{t(f.hint)}</span>
+                </span>
+                <span className="switch">
+                  <input type="checkbox" role="switch" aria-label={t(f.label)} checked={enabled} onChange={(e) => set(f, e.target.checked)} />
+                  <span />
                 </span>
               </label>
             );
