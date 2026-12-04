@@ -230,7 +230,7 @@ function createCopyUploader(deps) {
     const wrappedOk = !family && wrapped && wrapped.length === 101 && wrapped[0] === 1
       && wrapped.subarray(1, 9).toString('hex') === kid && format.dkIdOf(wrapped) === c.dkId;
     if (!wrappedOk) {
-      wrapped = format.wrapDataKey(dataKey, master);
+      wrapped = format.wrapDataKey(dataKey, master, { allowTestKey });
       patch.wrappedDk = wrapped.toString('base64');
       patch.dkId = format.dkIdOf(wrapped);
       patch.keySent = false;
@@ -288,7 +288,7 @@ function createCopyUploader(deps) {
 
       let enc1;
       try {
-        enc1 = await format.encryptDatabaseFile({ srcFile: plain, dstFile: enc, dataKey, kid, dkId: copies.dkId });
+        enc1 = await format.encryptDatabaseFile({ srcFile: plain, dstFile: enc, dataKey, kid, dkId: copies.dkId, allowTestKey });
       } catch {
         throw new Stop('fail', 'ENCRYPT');
       } finally {

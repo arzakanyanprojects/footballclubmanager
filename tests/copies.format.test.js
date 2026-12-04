@@ -31,7 +31,7 @@ async function encryptBytes(plain, name, chunkSize) {
   const dst = path.join(tmp, name + '.fcmbak');
   fs.writeFileSync(src, plain);
   const r = await F.encryptDatabaseFile({
-    srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), chunkSize,
+    srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), chunkSize, allowTestKey: true,
   });
   return { src, dst, r };
 }
@@ -87,17 +87,17 @@ test('wrapDataKey output has the documented layout; dkIdOf/kidOf match the vecto
   assert.equal(F.kidOf(masterPub), manifest.master.kid);
   assert.equal(F.dkIdOf(wrappedDk), manifest.dkId);
   assert.equal(F.kcvOf(dataKey).toString('hex'), manifest.kcvHex);
-  const w = F.wrapDataKey(dataKey, masterPub);
+  const w = F.wrapDataKey(dataKey, masterPub, { allowTestKey: true });
   assert.equal(w.length, 101);
   assert.equal(w[0], 1);
   assert.equal(w.subarray(1, 9).toString('hex'), manifest.master.kid);
   assert.equal(F.dkIdOf(w).length, 16);
   const priv = ref.privateKeyFromRaw(Buffer.from(fs.readFileSync(path.join(FIX, 'master.TEST-ONLY.private.hex'), 'utf8').trim(), 'hex'));
   assert.ok(ref.unwrapDataKey(w, priv).equals(dataKey));
-  assert.ok(!w.equals(F.wrapDataKey(dataKey, masterPub)), 'fresh ephemeral key and nonce every time');
+  assert.ok(!w.equals(F.wrapDataKey(dataKey, masterPub, { allowTestKey: true })), 'fresh ephemeral key and nonce every time');
   assert.equal(F.makeDataKey().length, 32);
   assert.ok(!F.makeDataKey().equals(F.makeDataKey()));
-  assert.throws(() => F.wrapDataKey(dataKey, Buffer.alloc(32))); // low-order point: never wraps
+  assert.throws(() => F.wrapDataKey(dataKey, Buffer.alloc(32), { allowTestKey: true })); // low-order point: never wraps
 });
 
 test('flipped byte gives AUTH, truncated gives TRUNCATED (reference decrypt)', async () => {
@@ -126,7 +126,7 @@ test('the source file is never modified', async () => {
   const before = fs.readFileSync(src);
   const st = fs.statSync(src);
   await F.encryptDatabaseFile({
-    srcFile: src, dstFile: path.join(tmp, 'ro2.fcmbak'), dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk),
+    srcFile: src, dstFile: path.join(tmp, 'ro2.fcmbak'), dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), allowTestKey: true,
   });
   assert.ok(fs.readFileSync(src).equals(before));
   assert.equal(fs.statSync(src).mtimeMs, st.mtimeMs);
@@ -135,7 +135,7 @@ test('the source file is never modified', async () => {
 test('dstFile is removed when src is missing', async () => {
   const dst = path.join(tmp, 'missing.fcmbak');
   await assert.rejects(F.encryptDatabaseFile({
-    srcFile: path.join(tmp, 'nope.db'), dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk),
+    srcFile: path.join(tmp, 'nope.db'), dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), allowTestKey: true,
   }), /ENOENT/);
   assert.ok(!fs.existsSync(dst));
 });
@@ -145,8 +145,50 @@ test('config: dormant by default; the test master key is refused', () => {
   assert.equal(config.masterPublicRaw(), null);
   assert.throws(() => config.masterPublicRaw(masterPub.toString('base64')), /test master key/);
   assert.throws(() => config.masterPublicRaw('AAAA'), /32-byte/);
-  const other = crypto.randomBytes(32).toString('base64');
-  assert.equal(config.masterPublicRaw(other).length, 32);
+  const raw = crypto.randomBytes(32);
+  raw[31] &= 0x7f; // canonical X25519 key
+  const other = raw.toString('base64');
+  const kid = F.kidOf(raw);
+  assert.equal(config.masterPublicRaw(other, kid).length, 32);
+  assert.throws(() => config.masterPublicRaw(other, ''), /MASTER_KID/); // a key without its kid is refused
+  assert.throws(() => config.masterPublicRaw(other, '0000000000000000'), /MASTER_KID/);
+  assert.throws(() => config.masterPublicRaw('', kid), /MASTER_KID/);
+  assert.equal(config.MASTER_KID, '');
+  const high = Buffer.from(raw);
+  high[31] |= 0x80;
+  assert.throws(() => config.masterPublicRaw(high.toString('base64'), F.kidOf(high)), /canonical/);
+});
+
+test('the test kid is refused by wrapDataKey and encryptDatabaseFile unless allowTestKey', async () => {
+  assert.throws(() => F.wrapDataKey(dataKey, masterPub), /test master key/);
+  const src = path.join(tmp, 'tk.src');
+  const dst = path.join(tmp, 'tk.fcmbak');
+  fs.writeFileSync(src, 'x');
+  await assert.rejects(F.encryptDatabaseFile({ srcFile: src, dstFile: dst, dataKey, kid: config.TEST_KID, dkId: F.dkIdOf(wrappedDk) }), /test master key/);
+  assert.ok(!fs.existsSync(dst));
+});
+
+test('dstFile is removed on a bad argument too', async () => {
+  const src = path.join(tmp, 'ba.src');
+  const dst = path.join(tmp, 'ba.fcmbak');
+  fs.writeFileSync(src, 'x');
+  fs.writeFileSync(dst, 'stale');
+  await assert.rejects(F.encryptDatabaseFile({ srcFile: src, dstFile: dst, dataKey: Buffer.alloc(5), kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk) }), /32-byte/);
+  assert.ok(!fs.existsSync(dst));
+});
+
+test('every manifest.negative vector fails with its expected error code', async () => {
+  assert.ok(manifest.negative.length > 10);
+  for (const v of manifest.negative) {
+    await assert.rejects(decryptAll(path.join(FIX, v.file), v.dataKeyHex ? Buffer.from(v.dataKeyHex, 'hex') : dataKey), (e) => e.code === v.expectedCode, v.name);
+  }
+});
+
+test('header bytes 8..16 are the kid and 16..24 the dkId of an app-written file', async () => {
+  const { dst } = await encryptBytes(Buffer.from('hello'), 'hdr');
+  const h = fs.readFileSync(dst).subarray(0, 100);
+  assert.equal(h.subarray(8, 16).toString('hex'), F.kidOf(masterPub));
+  assert.equal(h.subarray(16, 24).toString('hex'), F.dkIdOf(wrappedDk));
 });
 
 test('memory stays flat for a 100 MB source', { timeout: 300000 }, async () => {
@@ -157,19 +199,20 @@ test('memory stays flat for a 100 MB source', { timeout: 300000 }, async () => {
   for (let i = 0; i < 100; i++) fs.writeSync(fd, block);
   fs.closeSync(fd);
 
-  const base = process.memoryUsage();
+  // heap + Buffers (arrayBuffers): the data lives in Buffers, heapUsed alone would hide a leak
+  const used = () => { const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; };
+  if (global.gc) global.gc();
+  const base = used();
   let peak = 0;
-  const timer = setInterval(() => {
-    const m = process.memoryUsage();
-    peak = Math.max(peak, m.heapUsed - base.heapUsed);
-  }, 50);
+  const timer = setInterval(() => { if (global.gc) global.gc(); peak = Math.max(peak, used() - base); }, 20);
   let r;
   try {
-    r = await F.encryptDatabaseFile({ srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk) });
+    r = await F.encryptDatabaseFile({ srcFile: src, dstFile: dst, dataKey, kid: F.kidOf(masterPub), dkId: F.dkIdOf(wrappedDk), allowTestKey: true });
   } finally {
     clearInterval(timer);
   }
-  assert.ok(peak < 50 * 1024 * 1024, `heap grew by ${Math.round(peak / 1048576)} MB`);
+  const limit = (global.gc ? 50 : 150) * 1024 * 1024; // without gc, uncollected garbage would count
+  assert.ok(peak < limit, `memory grew by ${Math.round(peak / 1048576)} MB`);
   assert.equal(r.plainBytes, 100 * 1024 * 1024);
 
   // the reference decrypt streams too: hash the output without holding it

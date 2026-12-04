@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const zlib = require('zlib');
 const { pipeline, Readable } = require('stream');
+const { TEST_KID } = require('./config');
 
 const MAGIC = Buffer.from('FCMBAK', 'ascii');
 const WRAP_VERSION = 1;
@@ -26,10 +27,16 @@ function checkKey32(buf, what) {
   if (!Buffer.isBuffer(buf) || buf.length !== 32) throw new TypeError(`${what} must be a 32-byte Buffer`);
 }
 
+// The published TEST master key has a public private half: nothing real may be encrypted to it.
+function refuseTestKid(kid, allowTestKey) {
+  if (kid === TEST_KID && !allowTestKey) throw new Error('the test master key must not be used in production');
+}
+
 // 101-byte wrapped data key (format section 4): fresh ephemeral X25519 key and nonce for every call.
-function wrapDataKey(dataKey, masterPublicRaw) {
+function wrapDataKey(dataKey, masterPublicRaw, { allowTestKey = false } = {}) {
   checkKey32(dataKey, 'dataKey');
   checkKey32(masterPublicRaw, 'masterPublicRaw');
+  refuseTestKid(kidOf(masterPublicRaw), allowTestKey);
   const eph = crypto.generateKeyPairSync('x25519');
   const ephPub = Buffer.from(eph.publicKey.export({ format: 'der', type: 'spki' })).subarray(-32);
   const masterKey = crypto.createPublicKey({ key: Buffer.concat([SPKI_PREFIX, masterPublicRaw]), format: 'der', type: 'spki' });
@@ -87,12 +94,14 @@ async function writeAll(fh, buf) {
 // Streams srcFile -> gzip (one member) -> authenticated frames -> dstFile, fsyncs dstFile and does NOT rename it
 // (the caller does). dstFile is removed on any error. Resolves with the ciphertext size / sha256 and the plaintext
 // size / sha256 (what the trailer records).
-async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunkSize = DEFAULT_CHUNK }) {
-  checkKey32(dataKey, 'dataKey');
-  if (!Number.isInteger(chunkSize) || chunkSize < MIN_CHUNK || chunkSize > MAX_CHUNK) throw new RangeError('chunkSize out of range');
-  if (!/^[0-9a-f]{16}$/.test(kid) || !/^[0-9a-f]{16}$/.test(dkId)) throw new TypeError('kid and dkId must be 16 hex chars');
+async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunkSize = DEFAULT_CHUNK, allowTestKey = false }) {
   let fh = null;
   try {
+    // inside the try: a bad argument must not leave an old dstFile behind either
+    checkKey32(dataKey, 'dataKey');
+    if (!Number.isInteger(chunkSize) || chunkSize < MIN_CHUNK || chunkSize > MAX_CHUNK) throw new RangeError('chunkSize out of range');
+    if (!/^[0-9a-f]{16}$/.test(kid) || !/^[0-9a-f]{16}$/.test(dkId)) throw new TypeError('kid and dkId must be 16 hex chars');
+    refuseTestKid(kid, allowTestKey);
     const salt = crypto.randomBytes(32); // fresh per file: a fresh chunkKey, so (key, nonce) never repeats
     const noncePrefix = crypto.randomBytes(8);
     const header = buildHeader({ dataKey, kid, dkId, salt, noncePrefix, chunkSize });
@@ -128,15 +137,22 @@ async function encryptDatabaseFile({ srcFile, dstFile, dataKey, kid, dkId, chunk
     };
     // Cut the gzip stream into exactly chunkSize pieces. A full piece goes out only when MORE bytes are held, so
     // the last data frame is always 1..chunkSize and never empty.
-    let held = Buffer.alloc(0);
+    // Parts are collected with a running length and joined once per emitted frame (no quadratic re-copying).
+    let parts = [];
+    let held = 0;
     for await (const part of gz) {
-      held = held.length ? Buffer.concat([held, part]) : part;
-      while (held.length > chunkSize) {
-        await frame(0, held.subarray(0, chunkSize));
-        held = held.subarray(chunkSize);
+      parts.push(part);
+      held += part.length;
+      if (held <= chunkSize) continue;
+      let buf = Buffer.concat(parts, held);
+      while (buf.length > chunkSize) {
+        await frame(0, buf.subarray(0, chunkSize));
+        buf = buf.subarray(chunkSize);
       }
+      parts = [buf];
+      held = buf.length;
     }
-    await frame(0, held); // a gzip stream is never empty
+    await frame(0, Buffer.concat(parts, held)); // a gzip stream is never empty
     const trailer = Buffer.alloc(40);
     plainSha.digest().copy(trailer, 0);
     trailer.writeBigUInt64BE(BigInt(plainBytes), 32);
