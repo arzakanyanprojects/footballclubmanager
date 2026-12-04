@@ -477,7 +477,6 @@ function createWindow() {
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#121417' : '#f5f6f8',
     title: 'FC Manager',
     icon: path.join(__dirname, 'icons', 'icon.png'),
@@ -490,6 +489,15 @@ function createWindow() {
       sandbox: false,
     },
   });
+  // No menu bar at all: Alt must not show Electron's default menu, and its Ctrl+R (reload, loses
+  // unsaved forms) and Ctrl+Shift+I (DevTools) shortcuts must not reach club staff.
+  win.removeMenu();
+  // Running from source: F12 still opens DevTools.
+  if (!app.isPackaged) {
+    win.webContents.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+    });
+  }
   // The app always opens maximized. Started by Windows at sign-in: stay in the tray.
   win.once('ready-to-show', () => {
     if (!process.argv.includes('--hidden')) {
