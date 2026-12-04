@@ -238,7 +238,13 @@ export default function Individual({ nav }) {
                                 : `${t('individual.unpaid')}${canPay ? ` — ${t('individual.pay')}` : ''}`
                           }
                         >
-                          {pkg ? <Money value={pkg.amount} /> : <span className="muted">—</span>}
+                          {pkg ? (
+                            <span className="ind-pill">
+                              <Money value={pkg.amount} />
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
                         </td>
                       )}
                       <td className="nowrap">

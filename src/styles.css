@@ -1020,8 +1020,11 @@ fieldset:disabled .switch { cursor: default; opacity: 0.6; }
 .ind-cell:disabled { cursor: default; }
 .ind-cell.on { background: #8fd16a; color: #17330a; }
 .ind-cell.on:hover:not(:disabled) { background: #7cc556; }
-.ind-sheet td.ind-amount.paid { background: #8fd16a; color: #17330a; font-weight: 600; }
-.ind-sheet td.ind-amount.overdue { color: var(--bad); font-weight: 600; }
+/* The package amount: bold; paid = a small rounded green tag around the amount (not the whole cell). */
+.ind-sheet td.ind-amount { font-weight: 700; }
+.ind-sheet td.ind-amount .ind-pill { display: inline-block; padding: 2px 8px; border-radius: 6px; }
+.ind-sheet td.ind-amount.paid .ind-pill { background: var(--good-soft); color: var(--good); }
+.ind-sheet td.ind-amount.overdue { color: var(--bad); }
 .ind-sheet td.ind-amount.clickable { cursor: pointer; }
 .ind-sheet td.ind-amount.clickable:hover { background: var(--surface-hover); }
 .ind-sheet .center { text-align: center; }
