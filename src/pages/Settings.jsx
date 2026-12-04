@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Workflow } from 'lucide-react';
+import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Workflow, Info } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
+import { AboutSettings } from '../components/About';
 import { useT, monthName } from '../i18n';
 import { feeShares, parseHolidays } from '../holidays';
 import { useRpc, rpc, fmtDateTime, currentPeriod, fitImage } from '../lib';
@@ -34,6 +35,7 @@ export default function Settings({ route, nav, appState, setAppState }) {
     (!auth.required || auth.user?.is_admin) && { id: 'users', label: t('users.tab'), icon: UserCog },
     auth.can('settings.log') && { id: 'activity', label: t('settings.activity'), icon: History },
     auth.can('settings.automations') && { id: 'automations', label: t('auto.tab'), icon: Workflow },
+    { id: 'about', label: t('about.tab'), icon: Info },
   ].filter(Boolean);
   const [picked, setTab] = useState(route.tab || tabs[0].id);
   const tab = tabs.some((x) => x.id === picked) ? picked : tabs[0].id;
@@ -57,6 +59,7 @@ export default function Settings({ route, nav, appState, setAppState }) {
         {tab === 'notify' && <NotifySettings />}
         {tab === 'activity' && <ActivityLog nav={nav} />}
         {tab === 'automations' && <AutomationsSettings />}
+        {tab === 'about' && <AboutSettings appState={appState} />}
       </div>
     </>
   );
