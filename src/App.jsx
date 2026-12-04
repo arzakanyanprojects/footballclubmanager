@@ -235,7 +235,7 @@ function Layout({ route, nav, navItems, appState, online, children }) {
           {navItems.map((n) => (
             <button
               key={n.id}
-              className={`nav-item ${n.id === 'settings' ? 'nav-bottom' : ''} ${route.page === n.id ? 'active' : ''}`}
+              className={`nav-item ${n.id === 'settings' ? 'nav-bottom' : ''} ${(route.from || route.page) === n.id ? 'active' : ''}`}
               onClick={() => nav(n.id)}
             >
               <n.icon size={18} />

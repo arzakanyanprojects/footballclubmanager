@@ -1295,9 +1295,9 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
         : student.individual
           ? Number(amount) || 0 // «Անհատական» package: the full price, no holiday / late-join discount
           : studentMonthFee(amount, p, club, student.join_date);
-  const lateJoin = selected.find((p) => p === student.join_date?.slice(0, 7) && Number(student.join_date.slice(8, 10)) >= 16);
+  const lateJoin = !student.individual && selected.find((p) => p === student.join_date?.slice(0, 7) && Number(student.join_date.slice(8, 10)) >= 16);
   const total = selected.reduce((n, p) => n + amountOf(p), 0);
-  const holidays = selected.filter((p) => shares[p] != null);
+  const holidays = student.individual ? [] : selected.filter((p) => shares[p] != null);
 
   const toggle = (p) =>
     setPicked((s) => {
@@ -1430,7 +1430,7 @@ export function MonthlyPaymentModal({ student, charges, onClose }) {
               {holidays.map((p) => t('payments.holidayShare', { month: monthName(t, p), n: shares[p] }) + ` — ${money(amountOf(p), club.currency)}`).join(' · ')}
             </div>
           )}
-          {canDiscount && (
+          {canDiscount && !student.individual && (
           <Field label={t('payments.part')} hint={hdm.enabled ? t('payments.partHint') : undefined} className="span-full">
             <div className="seg">
               {[

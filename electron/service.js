@@ -2010,7 +2010,7 @@ function createService(db, { onWrite, getNotify } = {}) {
       const had = one(`SELECT id FROM charges WHERE student_id = :id AND kind = 'monthly' AND period = :month`, { id: before.id, month });
       const chargeId = had?.id ?? addIndividualPackage(before.id, month, ctx);
       if (!chargeId) throw new AppError('AMOUNT_REQUIRED'); // a package price of 0: nothing to add
-      if (!had) log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month} (${service})`, before.id, { period: month });
+      if (!had) log(ctx, 'individual.addedToMonth', `${before.first_name} ${before.last_name} — ${month.slice(5)}.${month.slice(0, 4)} (${service})`, before.id, { period: month });
       return { id: before.id, chargeId };
     },
 

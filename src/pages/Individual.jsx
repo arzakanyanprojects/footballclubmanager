@@ -67,7 +67,7 @@ export default function Individual({ nav }) {
   const seeMoney = auth.can('payments.view');
   // The student's profile (like a regular student's): open to anyone who sees a student menu.
   const canProfile = ['students.view', 'payments.view', 'attendance.view', 'contracts.view'].some((p) => auth.can(p));
-  const openProfile = (r) => canProfile && nav('students', { id: r.id });
+  const openProfile = (r) => canProfile && nav('students', { id: r.id, from: 'individual' });
   const stop = (e) => e.stopPropagation();
 
   const rows = data?.rows || [];
@@ -202,10 +202,10 @@ export default function Individual({ nav }) {
               </thead>
               <tbody>
                 {shown.map((r, i) => {
-                  const total = lessonsIn(r.service);
+                  const pkg = r.package;
+                  const total = lessonsIn(pkg?.description || r.service); // what was bought for this month
                   const used = r.lessons.length;
                   const number = new Map(r.lessons.map((l, n) => [l.date, n + 1]));
-                  const pkg = r.package;
                   return (
                     <tr key={r.id} className={`${r.status === 'inactive' ? 'ind-inactive' : ''} ${canProfile ? 'click' : ''}`} onClick={() => openProfile(r)}>
                       <td className="sticky-col ind-idx num muted">{i + 1}</td>
