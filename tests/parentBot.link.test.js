@@ -227,3 +227,26 @@ test('language toggle', () => {
   handle(msg(1, { text: BUTTONS.en.lang }));
   assert.equal(lang(), 'hy');
 });
+
+test('contract already linked elsewhere looks exactly like a wrong number', () => {
+  const { db, add, say, press } = setup(NOTIFY_ON);
+  add('Արա', { contract: '26-08-15' });
+  press(1, BUTTONS.hy.contract);
+  say(1, '26-08-15'); // chat 1 owns the contract link
+  press(2, BUTTONS.hy.contract);
+  press(3, BUTTONS.hy.contract);
+  const elsewhere = say(2, '26-08-15').replies[0];
+  const miss = say(3, 'nope').replies[0];
+  assert.deepEqual(elsewhere, { ...miss, chatId: '2' });
+  const st = (c) => db.prepare('SELECT awaiting, wrong, locked_until FROM parent_bot_state WHERE chat_id = ?').get(c);
+  assert.deepEqual(st('2'), st('3'));
+  // The next message is treated as another number in both cases, and 5 tries lock the chat.
+  assert.deepEqual(say(2, 'x').replies[0], { ...say(3, 'x').replies[0], chatId: '2' });
+  for (let i = 0; i < 3; i++) { say(2, '26-08-15'); say(3, 'nope'); }
+  assert.deepEqual(st('2'), st('3'));
+  assert.ok(st('2').locked_until === null || st('2').wrong === 0);
+  const before = alerts(db).length;
+  say(2, '26-08-15'); // locked: no count, no alert
+  assert.equal(alerts(db).length, before);
+  assert.equal(rows(db).length, 1);
+});

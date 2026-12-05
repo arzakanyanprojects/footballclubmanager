@@ -114,21 +114,19 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     if ((state.locked_until && Date.parse(state.locked_until) > now.getTime()) || (guard().pausedUntil || 0) > now.getTime()) return club();
     const wanted = text.trim().toLowerCase();
     const hits = wanted ? activeStudents().filter((s) => String(s.contract_no || '').trim().toLowerCase() === wanted) : [];
-    if (hits.length !== 1) {
-      // A number two students share can't tell whose it is: refuse without counting it as a guess.
-      if (hits.length > 1) return club();
+    // Wrong, ambiguous (two students share the number) and «already linked elsewhere» all take this same path,
+    // so the answer, the awaiting state and the lock timing never reveal which one it was.
+    const taken = hits.length === 1 && one(`SELECT 1 AS x FROM parent_chats WHERE student_id = :id AND linked_by = 'contract'`, { id: hits[0].id });
+    if (hits.length !== 1 || taken) {
       const wrong = state.wrong + 1;
       const lock = wrong >= WRONG_LIMIT;
       saveState({ ...state, wrong: lock ? 0 : wrong, locked_until: lock ? new Date(now.getTime() + LOCK_MS).toISOString() : state.locked_until });
+      // Counting the try bounds these alerts to 5 per chat per lock period.
+      if (taken) alertStaff(`⚠ Ծնողների բոտ․ ${hits[0].first_name} ${hits[0].last_name}-ի պայմանագրի համարով փորձ՝ արդեն կապված է մեկ այլ զրույց։`);
       if (recordMiss(now)) alertStaff('⚠ Ծնողների բոտ․ պայմանագրի համարների շատ սխալ փորձեր։ Պայմանագրով կապումը դադարեցված է 1 ժամով։');
       return club();
     }
     const s = hits[0];
-    if (one(`SELECT 1 AS x FROM parent_chats WHERE student_id = :id AND linked_by = 'contract'`, { id: s.id })) {
-      alertStaff(`⚠ Ծնողների բոտ․ ${s.first_name} ${s.last_name}-ի պայմանագրի համարով փորձ՝ արդեն կապված է մեկ այլ զրույց։`);
-      saveState({ ...state, awaiting: null });
-      return club();
-    }
     return link(state, s.id, 'contract', null);
   }
 
