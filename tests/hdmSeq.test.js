@@ -1,5 +1,6 @@
-// ՀԴՄ code 104: the device refuses a request whose `seq` is not above the last one it accepted (e.g. another
-// computer's clock is ahead). The app saves its highest number and, on 104, tries again with a higher one.
+// ՀԴՄ code 104: the device refuses a request whose `seq` is not above the last one it accepted (e.g. ՀԾ printed
+// with its own, bigger numbers, or another computer's clock is ahead). The app uses milliseconds since 1970, saves
+// its highest number and, on 104, tries again a little higher (minutes at most).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('net');
@@ -57,14 +58,28 @@ const settings = (port) => ({ ...hdm.DEFAULTS, enabled: true, mode: 'device', ho
 const receipt = { items: [{ amount: 30000 }], total: 30000, method: 'cash' };
 const nowSeq = () => Date.now() - hdm._seq.SEQ_EPOCH;
 
-test('a device whose last seq is 3 hours ahead: the receipt still prints, once', async () => {
+test('ՀԾ printed a minute ago (its seq = milliseconds since 1970): our receipt goes straight through', async () => {
   hdm._seq.last = 0;
-  const { dev, server, port } = await fakeDevice(nowSeq() + 3 * 3600e3);
+  const { dev, server, port } = await fakeDevice(Date.now() - 60e3);
+  try {
+    const r = await hdm.printReceipt(settings(port), receipt);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(dev.receipts, 1);
+    assert.equal(dev.refused, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('another computer a couple of minutes ahead: retried a little higher, prints once, device not pushed far', async () => {
+  hdm._seq.last = 0;
+  const { dev, server, port } = await fakeDevice(nowSeq() + 2 * 60e3);
   try {
     const r = await hdm.printReceipt(settings(port), receipt);
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(dev.receipts, 1);
     assert.ok(dev.refused >= 1);
+    assert.ok(dev.last < nowSeq() + 30 * 60e3, 'never more than half an hour ahead');
     // The next receipt goes straight through: the number stays above the device's.
     const before = dev.refused;
     assert.equal((await hdm.printReceipt(settings(port), receipt)).ok, true);
@@ -94,15 +109,17 @@ test('the highest seq is saved and read back after a restart, even with the cloc
   }
 });
 
-test('a device far ahead (over a week): a clear HDM_SEQ error, nothing printed', async () => {
+test('a device hours ahead: a clear HDM_SEQ error, nothing printed, its number left alone', async () => {
   hdm._seq.last = 0;
-  const { dev, server, port } = await fakeDevice(nowSeq() + 30 * 24 * 3600e3);
+  const far = nowSeq() + 3 * 3600e3;
+  const { dev, server, port } = await fakeDevice(far);
   try {
     const r = await hdm.printReceipt(settings(port), receipt);
     assert.equal(r.ok, false);
     assert.equal(r.error, 'HDM_SEQ');
     assert.equal(r.uncertain, false);
     assert.equal(dev.receipts, 0);
+    assert.equal(dev.last, far);
   } finally {
     server.close();
   }

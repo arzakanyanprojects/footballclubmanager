@@ -161,7 +161,16 @@ async function call(conn, op, key, body, waitMs = 30000) {
   const len = h.readUInt16BE(7);
   const data = len ? await conn.read(len, 10000) : Buffer.alloc(0);
   if (code !== 200) {
-    const err = new HdmError(CODES[code] || 'HDM_DEVICE_ERROR', `ՀԴՄ code ${code}`);
+    // Some devices explain the refusal in the body: keep it in the detail (shown in the error and the log).
+    let why = '';
+    if (data.length) {
+      try {
+        why = ': ' + JSON.stringify(decrypt(key, data)).slice(0, 200);
+      } catch {
+        why = ': ' + data.toString('utf8').replace(/[^\x20-\x7e԰-֏]/g, '').slice(0, 200);
+      }
+    }
+    const err = new HdmError(CODES[code] || 'HDM_DEVICE_ERROR', `ՀԴՄ code ${code}${why}`);
     err.deviceCode = code;
     throw err;
   }
@@ -173,12 +182,15 @@ async function call(conn, op, key, body, waitMs = 30000) {
   }
 }
 
-// Sequence numbers: the device refuses (code 104) a `seq` not above the last one it accepted — from this computer
-// or another one using the same ՀԴՄ. They start from the clock (milliseconds since 2024), and the highest one used
-// is saved (power-safe), so a clock moved back, or a restart, never makes them go down. When the device still
-// answers 104 (another computer's clock is ahead), the session is tried again with a higher number.
-const SEQ_EPOCH = 1704067200000;
-const SEQ_BUMPS = [60e3, 10 * 60e3, 3600e3, 6 * 3600e3, 24 * 3600e3, 7 * 24 * 3600e3]; // ms ahead of the clock
+// Sequence numbers: the device refuses (code 104) a `seq` not above the last one it accepted — from this computer,
+// another one, or another program using the same ՀԴՄ (the accounting program ՀԾ prints receipts on it too).
+// They are the clock in milliseconds since 1970, the usual convention, so they stay in step with other programs
+// (milliseconds since 2024 were far below ՀԾ's numbers: one ՀԾ receipt blocked us). The highest one used is saved
+// (power-safe), so a clock moved back, or a restart, never makes them go down. When the device still answers 104
+// (another computer's clock a little ahead), the session is tried again with a slightly higher number — only a few
+// minutes at most, so we never push the device's number far ahead and block the other programs in turn.
+const SEQ_EPOCH = 0;
+const SEQ_BUMPS = [1e3, 10e3, 60e3, 5 * 60e3, 15 * 60e3]; // ms ahead of the clock
 let lastSeq = 0;
 let seqFile = null;
 function setSeqFile(file) {
