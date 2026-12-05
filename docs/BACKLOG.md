@@ -74,31 +74,46 @@ Once a Telegram chat is linked to a student, it is **locked to that student**:
 - Stored per chat: the Telegram chat id + the one student it was linked to (atomic save), never a list
   the parent can grow.
 
-### Ideas (first version → later)
-First version:
-1. **Debt:** total owed, by month (e.g. «Դեկտեմբեր — 30 000», «Հունվար — 12 500 (½ ամիս)»), due date,
-   overdue mark; several children → one list each.
-2. **How to pay:** the club's payment details / address / working hours (text from Settings).
-3. **Languages:** hy (default), en (ru later if wanted).
-Later:
-4. **Reminders by Telegram** instead of (or with) email: the existing "Send payment reminders" automation
-   gets a Telegram channel → much more read than email.
-5. **Payment confirmation:** "Payment received: 30 000, December, ՀԴՄ receipt № …" right after it is saved.
-6. **Club announcements:** closures (16 Dec – 15 Jan), schedule changes, sent to all linked parents or a group.
-7. **Timetable and attendance** of the child (this month: present / absent).
-8. Staff side: a "Parents in the bot" list (who is linked, unlink), and a count on the dashboard.
+### Buttons (owner, 2026-12-05)
+The parent talks to the bot with **buttons** (Telegram keyboard under the chat), not by typing commands.
+Several children (related students) → the bot first asks which child, or shows each one.
+- **«Պարտքեր» / "Debts":** total owed, by month (e.g. «Դեկտեմբեր — 30 000», «Հունվար — 12 500 (½ ամիս)»),
+  due date, overdue mark. Nothing owed → "No debt ✔".
+- **«Վերջին վճարում» / "Last payment":** **date** of payment, **amount**, **the month(s) it paid for**
+  (e.g. «05.12.2026 — 30 000 ֏ — Դեկտեմբեր 2026»; one payment for several months → each month listed);
+  ՀԴՄ receipt № when there is one.
+- **«Ինչպես վճարել» / "How to pay":** the club's payment details / address / working hours (text from Settings).
+- **«Կապ ակումբի հետ» / "Contact the club":** the club's phone.
+- Languages: hy (default), en.
+
+### Automatic message after a payment (owner, 2026-12-05) — in the first version
+When a payment for a linked child is saved in FC Manager, the bot sends the parent the same text as
+"Last payment" right away: «Վճարումը ստացված է՝ 05.12.2026, 30 000 ֏, Դեկտեմբեր 2026 (ՀԴՄ կտրոն № …)»,
+plus what is still owed, if anything.
+- Sent through the app's existing outbox queue (like emails today): saved together with the payment, so a
+  power cut or no internet only delays it, never loses it and never sends it twice.
+- A payment that is edited or cancelled → a short correction message ("Payment of 05.12 was corrected: …").
+- Only for payments saved after the parent linked the chat; a per-club switch to turn these messages off.
+
+### Later
+- **Reminders by Telegram** instead of (or with) email: the existing "Send payment reminders" automation
+  gets a Telegram channel → much more read than email.
+- **Club announcements:** closures (16 Dec – 15 Jan), schedule changes, to all linked parents or a group.
+- **Timetable and attendance** of the child (this month: present / absent).
+- Staff side: a "Parents in the bot" list (who is linked, unlink), and a count on the dashboard.
 (Online payment in the bot: not planned — online card payments were dropped by the owner.)
 
-### Where the bot runs (decision for the owner)
-- **A. On the club's main PC (recommended for the first version):** the app already talks to Telegram; it reads
-  the bot's messages (polling, no server and no open port needed) and answers from the live database.
-  Fits the architecture decision (main PC = source of truth). Limit: answers only while the main PC is on and
-  online; during a power cut the parent waits (the bot can queue and answer later, or the VPS can reply
-  "the club's system is offline, try later").
-- **B. On our VPS (later, if 24/7 is needed):** the main PC sends only small debt summaries (no names, no
-  phones in plain text) to the server; works when the club PC is off, but puts parent-facing data on our
-  server → privacy agreement; ties into BL-07 (panel) and BL-01.
-- One bot per client (the club's own name and logo, its own token) — not one CortixSoft bot for everybody.
+### Where the bot runs — decided (owner, 2026-12-05): the client's own bot, not our server
+- **Each client has its own bot** (made by the client in Telegram's @BotFather: the club's name and logo, the
+  client's token, owned by the client). The token is entered in FC Manager → Settings; it is never sent to our server.
+- The bot is run by **FC Manager on the client's main PC**: the app reads the bot's messages (polling — no
+  server, no open port) and answers from the live database. Fits the architecture decision (main PC =
+  source of truth); **nothing about parents or debts goes to our VPS.**
+- Limit: the bot answers only while the main PC is on and online. During a power cut or outage the parents'
+  messages wait at Telegram (kept up to 24 h) and are answered when the PC is back; the payment messages
+  are queued and sent then.
+- Separate from the staff bot (its own token), so parents never reach staff chats and staff alerts never
+  reach parents.
 
 ### Other notes
 - Parents' consent: a short privacy text the first time; the club's agreement with parents should mention it.
@@ -109,8 +124,7 @@ Later:
 
 ### Open questions for the owner
 - Phone check (recommended) or contract number + phone?
-- First version only debt + how to pay, or also reminders by Telegram straight away?
-- Main PC (A) is fine for a start, or must it answer 24/7 (B)?
+- Reminders by Telegram in the first version too, or later?
 
 ---
 
