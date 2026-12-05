@@ -11,8 +11,9 @@ const DEFAULTS = {
   daily: { enabled: false, time: '20:00' },
   monthly: { enabled: false }, // on the 1st, for the previous month
   summaryEmails: '',
+  parentBot: { enabled: false, token: '', howToPay: '', reminder16: false }, // the parents' Telegram bot
   templates: {},
-  state: {}, // what the scheduler already did: { daily: '2026-11-15', monthly: '2026-10', reminders: '2026-11' }
+  state: {}, // what the scheduler already did: { daily: '2026-11-15', monthly: '2026-10', reminders: '2026-11', parentReminderFrom: '2026-12' }
 };
 
 const MAX_ATTEMPTS = 5;
