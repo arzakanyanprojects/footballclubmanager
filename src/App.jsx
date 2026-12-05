@@ -12,6 +12,9 @@ import {
   UserCheck,
   WifiOff,
   LogOut,
+  Building2,
+  History,
+  Workflow,
 } from 'lucide-react';
 import { I18nProvider, useT } from './i18n';
 import { DataVersion, useRpc } from './lib';
@@ -25,7 +28,7 @@ import Payments from './pages/Payments';
 import Attendance from './pages/Attendance';
 import Contracts from './pages/Contracts';
 import Individual from './pages/Individual';
-import Settings from './pages/Settings';
+import Settings, { SettingsSectionPage } from './pages/Settings';
 import Schedule from './pages/Schedule';
 import { HdmProvider } from './components/Hdm';
 import { ThermalProvider } from './components/Thermal';
@@ -41,16 +44,23 @@ import { useFeatures } from './features';
 
 // perm: the tick needed to see the menu (see Settings → Users). Settings is always shown (This computer tab).
 // Students opens for anyone who sees students, payments, attendance or contracts (their lists start there).
+// block: the menu is split in two titled blocks, «Կառավարում» (top) and «Կարգավորումներ» (bottom) — BL-16.
 const NAV = [
-  { id: 'students', icon: Users, perms: ['students.view', 'payments.view'] },
-  { id: 'dashboard', icon: LayoutDashboard, perms: ['reports.dashboard'] },
-  { id: 'groups', icon: Shapes, perms: ['groups.view'] },
-  { id: 'attendance', icon: CalendarCheck, perms: ['attendance.view'] },
-  { id: 'schedule', icon: CalendarClock, perms: ['schedule.view'], feature: 'schedule' },
-  { id: 'contracts', icon: FileSignature, perms: ['contracts.view'] },
-  { id: 'individual', icon: UserCheck, perms: ['individual.view'] },
-  { id: 'settings', icon: SettingsIcon },
+  { id: 'students', block: 'manage', icon: Users, perms: ['students.view', 'payments.view'] },
+  { id: 'dashboard', block: 'manage', icon: LayoutDashboard, perms: ['reports.dashboard'] },
+  { id: 'groups', block: 'manage', icon: Shapes, perms: ['groups.view'] },
+  { id: 'attendance', block: 'manage', icon: CalendarCheck, perms: ['attendance.view'] },
+  { id: 'schedule', block: 'manage', icon: CalendarClock, perms: ['schedule.view'], feature: 'schedule' },
+  { id: 'contracts', block: 'manage', icon: FileSignature, perms: ['contracts.view'] },
+  { id: 'individual', block: 'manage', icon: UserCheck, perms: ['individual.view'] },
+  { id: 'settings', block: 'settings', icon: SettingsIcon },
+  { id: 'activity', block: 'settings', icon: History, perms: ['settings.log'] },
+  { id: 'club', block: 'settings', icon: Building2, perms: ['settings.club'] },
+  { id: 'automations', block: 'settings', icon: Workflow, perms: ['settings.automations'] },
 ];
+const BLOCKS = ['manage', 'settings'];
+// These were Settings tabs; a link that still opens them as a tab goes to their own page.
+const MOVED_TABS = ['club', 'activity', 'automations'];
 
 export default function App() {
   const [appState, setState] = useState(null);
@@ -145,7 +155,13 @@ function Shell({ appState, setAppState }) {
     return () => clearTimeout(id);
   }, [online]);
 
-  const nav = (page, params = {}) => setRoute({ page, ...params });
+  const nav = (page, params = {}) => {
+    if (page === 'settings' && MOVED_TABS.includes(params.tab)) {
+      const { tab, ...rest } = params;
+      return setRoute({ page: tab, ...rest });
+    }
+    setRoute({ page, ...params });
+  };
 
   return (
     <DataVersion.Provider value={version}>
@@ -211,6 +227,10 @@ function Page({ route, nav, appState, setAppState }) {
       return <Individual {...props} />;
     case 'settings':
       return <Settings {...props} />;
+    case 'club':
+    case 'activity':
+    case 'automations':
+      return <SettingsSectionPage key={route.page} section={route.page} nav={nav} />;
     default:
       return <Dashboard {...props} />;
   }
@@ -232,16 +252,26 @@ function Layout({ route, nav, navItems, appState, online, children }) {
           </div>
         </div>
         <nav className="nav">
-          {navItems.map((n) => (
-            <button
-              key={n.id}
-              className={`nav-item ${n.id === 'settings' ? 'nav-bottom' : ''} ${(route.from || route.page) === n.id ? 'active' : ''}`}
-              onClick={() => nav(n.id)}
-            >
-              <n.icon size={18} />
-              {t(`nav.${n.id}`)}
-            </button>
-          ))}
+          {BLOCKS.map((b) => {
+            const items = navItems.filter((n) => n.block === b);
+            // A block with nothing this user may open shows no title either.
+            if (!items.length) return null;
+            return (
+              <div key={b} className={`nav-block nav-block-${b}`}>
+                <div className="nav-block-title">{t(`nav.block.${b}`)}</div>
+                {items.map((n) => (
+                  <button
+                    key={n.id}
+                    className={`nav-item ${(route.from || route.page) === n.id ? 'active' : ''}`}
+                    onClick={() => nav(n.id)}
+                  >
+                    <n.icon size={18} />
+                    {t(`nav.${n.id}`)}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-foot">
           <div className="conn">

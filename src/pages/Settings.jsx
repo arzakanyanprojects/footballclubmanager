@@ -18,12 +18,30 @@ import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, u
 import { INDIVIDUAL_SERVICES } from './Individual';
 import { diagnosticsStatus, formatSentAt } from '../diagnosticsText.mjs';
 
+// Club, Log and Automations are their own menu items (block «Կարգավորումներ», BL-16), not Settings tabs.
+// The menu shows them only with their tick (see NAV in App.jsx).
+export function SettingsSectionPage({ section, nav }) {
+  const t = useT();
+  const title = { club: 'nav.club', activity: 'nav.activity', automations: 'nav.automations' }[section];
+  return (
+    <>
+      <div className="page-head">
+        <h1>{t(title)}</h1>
+      </div>
+      <div style={{ maxWidth: section === 'club' ? 820 : 1180 }}>
+        {section === 'club' && <ClubSettings />}
+        {section === 'activity' && <ActivityLog nav={nav} />}
+        {section === 'automations' && <AutomationsSettings />}
+      </div>
+    </>
+  );
+}
+
 export default function Settings({ route, nav, appState, setAppState }) {
   const t = useT();
   const auth = useAuth();
   // Each tab has its own tick (Settings → Users); Users is for admins (or anyone while sign-in is off).
   const tabs = [
-    auth.can('settings.club') && { id: 'club', label: t('settings.club'), icon: Building2 },
     { id: 'pc', label: t('settings.thisPc'), icon: Monitor },
     auth.can('settings.hdm') && { id: 'hdm', label: t('hdm.tab'), icon: Receipt },
     auth.can('settings.network') && { id: 'network', label: t('settings.network'), icon: Network },
@@ -34,8 +52,6 @@ export default function Settings({ route, nav, appState, setAppState }) {
     },
     auth.can('settings.notify') && { id: 'notify', label: t('notify.tab'), icon: BellRing },
     (!auth.required || auth.user?.is_admin) && { id: 'users', label: t('users.tab'), icon: UserCog },
-    auth.can('settings.log') && { id: 'activity', label: t('settings.activity'), icon: History },
-    auth.can('settings.automations') && { id: 'automations', label: t('auto.tab'), icon: Workflow },
     (!auth.required || auth.user?.is_admin) && { id: 'features', label: t('features.tab'), icon: ToggleRight },
     { id: 'about', label: t('about.tab'), icon: Info },
   ].filter(Boolean);
@@ -51,16 +67,13 @@ export default function Settings({ route, nav, appState, setAppState }) {
         onChange={setTab}
         tabs={tabs}
       />
-      <div style={{ maxWidth: tab === 'notify' || tab === 'activity' || tab === 'automations' ? 1180 : 820 }}>
-        {tab === 'club' && <ClubSettings />}
+      <div style={{ maxWidth: tab === 'notify' ? 1180 : 820 }}>
         {tab === 'hdm' && <HdmTab appState={appState} setAppState={setAppState} />}
         {tab === 'pc' && <PcSettings appState={appState} setAppState={setAppState} />}
         {tab === 'network' && <NetworkSettings appState={appState} setAppState={setAppState} />}
         {tab === 'data' && <DataManagement appState={appState} setAppState={setAppState} />}
         {tab === 'users' && <UsersSettings />}
         {tab === 'notify' && <NotifySettings />}
-        {tab === 'activity' && <ActivityLog nav={nav} />}
-        {tab === 'automations' && <AutomationsSettings />}
         {tab === 'features' && <FeaturesSettings />}
         {tab === 'about' &&<AboutSettings appState={appState} />}
       </div>
