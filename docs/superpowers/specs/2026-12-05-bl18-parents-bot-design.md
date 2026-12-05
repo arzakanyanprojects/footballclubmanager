@@ -70,7 +70,7 @@ Linked keyboard:
 Day-16 reminder text: `Հիշեցում․ Արամի պարտքը՝` + the same month lines + total.
 
 ## Builder's calls (proposed, not yet confirmed by the owner)
-- **Security of contract-number linking:** 3 wrong numbers → chat locked 1 h, max 10 tries a day; the same
+- **Security of contract-number linking:** 5 wrong numbers → chat locked 10 min (owner, 2026-12-05; no daily cap); the same
   "Please contact the club" answer for wrong / locked / already-linked-elsewhere. A student can be linked from
   **one chat by contract number**; a second chat trying it gets "contact the club" and the staff bot is alerted.
   Phone linking can link several chats (both parents) because Telegram confirms the number.
@@ -81,8 +81,9 @@ Day-16 reminder text: `Հիշեցում․ Արամի պարտքը՝` + the same
 - **Staff alerts** go to the existing staff bot chats (`notify.telegram.chats`) as a new message; if the staff bot is
   off, the alert is skipped and the link still shows in the in-app list.
 - **Phone matching:** digits only; `0XXXXXXXX`, `374XXXXXXXX`, `+374 XX XXX XXX` all compare as the last 8 digits
-  with the Armenian prefix. If one phone matches several students, link only when they are all in one related set
-  (siblings linked in «Փոխկապակցված»); otherwise answer "Please contact the club" — never risk showing another family's child.
+  with the Armenian prefix. If one phone matches several students (owner, 2026-12-05): the bot shows their first names as
+  buttons («Ընտրեք երեխային»), the parent picks one, and the chat is locked to that student (+ its related set),
+  like any other link. The pick is only offered right after the shared phone; typed text is not accepted as a pick.
 - **Data shown:** first name, debts, payments only. No surname, group, phone.
 - **Reminder timing:** 12:00 on the 16th; if the host is off then, the first time it runs later **in the same
   month**. One per (chat, student, month), recorded in the outbox (`channel = 'telegram-parent'`, `kind = 'reminder'`,
