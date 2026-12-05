@@ -33,8 +33,45 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
 | BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
 | BL-02 | Done | Background reporting of logs and app errors to our server | medium |
-| BL-16 | Done | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
-| BL-18 | Done | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
+| BL-20 | P2 | Small fixes found in the 1.11.5 / 1.11.6 reviews | small |
+| BL-21 | P2 | Student without a group missing from the Students list | small |
+| BL-22 | P3 | More in the parents' bot: announcements, attendance, timetable, Telegram reminders for overdue | medium |
+| BL-16 | Done (1.11.5 + 1.11.6) | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
+| BL-18 | Done (1.11.5 + 1.11.6) | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
+
+---
+
+## BL-20 · Small fixes found in the 1.11.5 / 1.11.6 reviews
+
+**Priority:** P2 · **Added:** 2026-12-05 · **Status:** idea · **Size:** small
+
+Found by the Opus reviews and QA; none loses data or sends twice.
+- **Wrong absence-period error text:** `error.PERIOD_REQUIRED` exists twice in `electron/locales.mjs` (en and hy); the
+  later one wins, so the absence-period error says "Please choose a month". Give one of them its own key.
+- **Parents' bot outbox:** a reminder that hits a "never reached Telegram" error stops the whole send round
+  (`break` in `electron/notify.js`), so if only Telegram is unreachable (internet fine) receipt e-mails wait too.
+  Skip only the remaining parents' bot rows instead.
+- **Unlink during a failing send:** a reminder being sent while staff unlink that chat, if the send then fails
+  with a connect/DNS error, is put back as pending and sent later to the unlinked chat. Seconds-wide window.
+- **Typed-phone limit is a fixed window,** not sliding (a burst around the 10-minute mark can pass 5 tries).
+- **Գնացուցակ prices** (Ուսումնամարզական / Առաջնություն) are stored as typed: add a digits-only check on the
+  server before they are ever used for billing.
+- `route.sales` stays in the route after the sales list is closed (cosmetic: the list can reopen on its own).
+
+## BL-21 · Student without a group missing from the Students list
+
+**Priority:** P2 · **Added:** 2026-12-05 · **Status:** to check · **Size:** small
+
+QA (2026-12-05) on a copy of the real data: a student with `group_id` NULL does not show in Սաներ under
+"All", and `students.list` returns it neither. Check whether that is intended (e.g. old data) or a filter bug.
+
+## BL-22 · More in the parents' bot
+
+**Priority:** P3 · **Added:** 2026-12-05 · **Status:** idea · **Size:** medium
+
+Ideas left from BL-18: club announcements (closures, schedule changes) to all linked parents or one group;
+the child's timetable and this month's attendance; overdue reminders by Telegram besides the 16th one.
+(See also BL-19.)
 
 ---
 
@@ -169,8 +206,25 @@ plus what is still owed, if anything.
   so nothing is answered twice after a restart).
 - New strings hy + en; tests for phone matching (+374 / 0… formats), rate limits, unlinking.
 
+### As built (released in 1.11.5, typed phone in 1.11.6, 2026-12-05)
+Design: `docs/superpowers/specs/2026-12-05-bl18-parents-bot-design.md` (main). Owner decisions that changed the
+plan above:
+- **Linking by phone only.** Contract-number linking was removed after the review: numbers are sequential, so a
+  stranger guessing a near number would link a real child.
+- The parent **shares** the Telegram number **or types it**; both go through a confirmation showing the matched
+  child's **first + last name + parent name** (✅ Այո / ❌ Ոչ). The owner accepted that someone who types a
+  parent's number sees those names. Answers after linking show the first name only.
+- One number on several families → pick list (with «❌ Ոչ մեկը»). At most 5 typed numbers per chat per 10
+  minutes; a pending confirmation expires after 30 minutes.
+- No "payment received" message; no Stop button for parents (staff unlink in the app).
+- **Debt reminder on the 16th** at 12:00 = a tick in Ծանուցումներ (not an automation); at most once per
+  chat/student/month; one send try (waits if the internet isn't back after a power cut); not resent after a restore.
+- Club's own bot (@BotFather), token only on the main PC, the staff bot's token is refused. Card host-only.
+- Inactive students can't be linked and get "contact the club".
+- Follow-ups: BL-19, BL-20, BL-22.
+
 ### Open questions for the owner
-- Reminders by Telegram in the first version too, or later?
+- ~~Reminders by Telegram in the first version too, or later?~~ Decided: reminder on the 16th (tick), in the first version.
 
 ---
 
@@ -274,8 +328,16 @@ Split the left side menu into two titled blocks (owner's sketch, 2026-12-05):
 ### Decided
 - 2026-12-05 (owner): the first item of the bottom block keeps the name «Կարգավորումներ» (not renamed).
 
+### As built (released 2026-12-05)
+- **1.11.5:** the two menu blocks; Մատյան, Ակումբ, Ավտոմատացումներ as menu items; permissions editor groups
+  (Settings None / View only / All also switch them); individual student's Տվյալներ tab shows only the
+  individual form's fields (plus filled extras).
+- **1.11.6** (4 later commits that missed 1.11.5): Settings → «Գնացուցակ» tab (individual lesson prices moved
+  there from Ակումբ; «Ամսավճարներ» with Ուսումնամարզական / Առաջնություն as two information-only prices);
+  a student opened from Reports goes back to Reports with today's sales reopened.
+
 ### Open questions for the owner
-- Order of the bottom items: Կարգավորումներ, Մատյան, Ակումբ, Ավտոմատացումներ (as written) — OK?
+- Order of the bottom items: Կարգավորումներ, Մատյան, Ակումբ, Ավտոմատացումներ (as written) — OK? (shipped in this order)
 
 ---
 
