@@ -582,6 +582,24 @@ const MIGRATIONS = [
       `INSERT INTO activity_log (user, action, details) VALUES ('system', 'individual.cleanup', ?)`
     ).run(`${n}`);
   },
+  // v45: the parents' Telegram bot. A chat is linked to one student by phone or by contract number; the state
+  // row keeps the chat's language and the half-finished step (waiting for a contract number / a choice of child).
+  `CREATE TABLE IF NOT EXISTS parent_chats (
+     chat_id TEXT PRIMARY KEY,
+     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+     linked_by TEXT NOT NULL CHECK (linked_by IN ('phone', 'contract')),
+     phone TEXT,
+     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+   );
+   CREATE INDEX IF NOT EXISTS idx_parent_chats_student ON parent_chats(student_id);
+   CREATE TABLE IF NOT EXISTS parent_bot_state (
+     chat_id TEXT PRIMARY KEY,
+     lang TEXT NOT NULL DEFAULT 'hy',
+     awaiting TEXT CHECK (awaiting IS NULL OR awaiting IN ('contract', 'pick')),
+     candidates TEXT,
+     wrong INTEGER NOT NULL DEFAULT 0,
+     locked_until TEXT
+   );`,
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

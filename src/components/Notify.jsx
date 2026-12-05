@@ -58,7 +58,11 @@ export function NotifySettings() {
     setF((x) => (b ? { ...x, [a]: { ...x[a], [b]: value } } : { ...x, [a]: value }));
   };
   const save = async (quiet) => {
+    // The parents' bot must not use the staff bot's token (two readers would fight over its messages).
+    const same = (f.parentBot?.token || '').trim() && f.parentBot.token.trim() === (f.telegram?.token || '').trim();
+    if (same) throw Object.assign(new Error('PB_SAME_TOKEN'), { code: 'PB_SAME_TOKEN', detail: t('notify.pb.sameToken') });
     const s = await window.fc.notify.set(f);
+    if (s.error === 'SAME_TOKEN') throw Object.assign(new Error('PB_SAME_TOKEN'), { code: 'PB_SAME_TOKEN', detail: t('notify.pb.sameToken') });
     setState(s);
     setF(s.config);
     if (!quiet) toast.success(t('common.saved'));
@@ -82,7 +86,7 @@ export function NotifySettings() {
           <Button size="sm" onClick={() => setF(state.config)}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" variant="primary" icon={Save} onClick={() => save()}>
+          <Button size="sm" variant="primary" icon={Save} onClick={() => act(() => save())}>
             {t('common.save')}
           </Button>
         </div>
@@ -151,8 +155,7 @@ export function NotifySettings() {
                     icon={Search}
                     disabled={!tg.token}
                     onClick={async () => {
-                      await save(true);
-                      const found = await act(async () => ok(await window.fc.notify.findChats()));
+                      const found = await act(async () => (await save(true), ok(await window.fc.notify.findChats())));
                       if (!found) return;
                       const known = new Map((tg.chats || []).map((c) => [c.id, c]));
                       for (const c of found) if (!known.has(c.id)) known.set(c.id, { ...c, on: true });
@@ -205,6 +208,7 @@ export function NotifySettings() {
       </div>
       <div className="opt-grid">
         {messengerCard}
+        <ParentBotCard pb={f.parentBot || {}} set={set} save={save} act={act} canEdit={canEdit} />
         <OptCard icon={BellRing} title={t('notify.optReminders')} text={t('notify.remindersManual')} needs={needEmail}>
           <div className="row">
             <SendRemindersButton />
@@ -289,6 +293,129 @@ function OptCard({ icon: Icon, title, text, on, onToggle, needs, className = '',
         {children}
       </div>
     </div>
+  );
+}
+
+const STATUS_KEYS = { running: 'notify.pb.status.running', conflict: 'notify.pb.status.conflict', badToken: 'notify.pb.status.badToken', offline: 'notify.pb.status.offline', off: 'notify.pb.status.off' };
+
+// Parents' Telegram bot: token, status, «how to pay» text, day-16 reminder and the list of linked parents.
+function ParentBotCard({ pb, set, save, act, canEdit }) {
+  const t = useT();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [status, setStatus] = useState({ state: 'off' });
+  const [username, setUsername] = useState('');
+  const [links, setLinks] = useState(null);
+
+  const refreshStatus = async () => {
+    const s = await window.fc.notify.parentBotStatus().catch(() => null);
+    if (s) {
+      setStatus(s);
+      if (s.username) setUsername(s.username);
+    }
+  };
+  const refreshLinks = () => rpc('parentBot.links').then(setLinks, () => setLinks([]));
+
+  // Light refresh while the card is open: the bot can stop or recover on its own.
+  useEffect(() => {
+    refreshStatus();
+    const id = setInterval(refreshStatus, 5000);
+    return () => clearInterval(id);
+  }, []);
+  // Same 5 s tick as the status: a parent who links just now appears without reopening the tab.
+  useEffect(() => {
+    if (!canEdit) return undefined;
+    refreshLinks();
+    const id = setInterval(refreshLinks, 5000);
+    return () => clearInterval(id);
+  }, [canEdit]);
+
+  const saveAndRefresh = async () => {
+    await save(true);
+    await refreshStatus();
+    setTimeout(refreshStatus, 800); // the poller needs a moment after a restart
+  };
+  const check = () =>
+    act(async () => {
+      await save(true);
+      const r = await window.fc.notify.parentBotCheck();
+      if (!r.ok) {
+        // A wrong token and no internet get their own words; anything else keeps the technical text.
+        const own = { badToken: 'notify.pb.status.badToken', offline: 'notify.pb.status.offline' }[r.reason];
+        if (own) throw Object.assign(new Error('PB_CHECK'), { code: 'PB_CHECK', detail: t(own) });
+        throw Object.assign(new Error('SEND_FAILED'), { detail: r.error, showDetail: true });
+      }
+      setUsername(r.username || '');
+      toast.success(t('notify.pb.checked', { name: r.username || '' }));
+      // The poller may have been restarted by this check; give it a moment to report.
+      setTimeout(refreshStatus, 800);
+      refreshStatus();
+    });
+  const unlink = async (row) => {
+    const name = `${row.first_name} ${row.last_name}`;
+    if (!(await confirm({ title: t('notify.pb.unlink'), text: t('notify.pb.unlinkConfirm', { name }), confirmLabel: t('notify.pb.unlink') }))) return;
+    await act(async () => {
+      await rpc('parentBot.unlink', { chatId: row.chat_id });
+      await refreshLinks();
+    }, t('notify.pb.unlinked'));
+  };
+
+  const bad = status.state === 'conflict' || status.state === 'badToken' || status.state === 'offline';
+  return (
+    <OptCard icon={Send} title={t('notify.pb.title')} text={t('notify.pb.text')} on={!!pb.enabled} onToggle={(v) => set('parentBot.enabled', v)} className="span-all">
+      {pb.enabled && (
+        <>
+          <ol className="small muted steps">
+            <li>{t('notify.pb.step1')}</li>
+            <li>{t('notify.pb.step2')}</li>
+            <li>{t('notify.pb.step3')}</li>
+          </ol>
+          <Field label={t('notify.pb.token')}>
+            <div className="row">
+              <input className="input grow" type="password" value={pb.token || ''} autoComplete="off" placeholder="123456789:AA…" onChange={(ev) => set('parentBot.token', ev.target.value.trim())} />
+              <Button icon={CheckCircle2} disabled={!pb.token} onClick={check}>
+                {t('notify.pb.check')}
+              </Button>
+            </div>
+          </Field>
+          <div className={`small ${bad ? 'opt-needs' : 'muted'}`}>
+            {t(STATUS_KEYS[status.state] || STATUS_KEYS.off)}
+            {username && status.state === 'running' ? ` — @${username}` : ''}
+            <Button size="sm" variant="ghost" icon={RefreshCw} style={{ marginLeft: 8 }} onClick={refreshStatus} />
+          </div>
+          <Field label={t('notify.pb.howToPay')} hint={t('notify.pb.howToPayHint')}>
+            <textarea className="textarea" rows={4} value={pb.howToPay || ''} onChange={(ev) => set('parentBot.howToPay', ev.target.value)} />
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={!!pb.reminder16} onChange={(ev) => set('parentBot.reminder16', ev.target.checked)} />
+            {t('notify.pb.reminder16')}
+          </label>
+          <div className="row">
+            <Button size="sm" variant="primary" icon={Save} onClick={() => act(saveAndRefresh, t('common.saved'))}>
+              {t('common.save')}
+            </Button>
+          </div>
+        </>
+      )}
+      <div>
+        <div className="strong small" style={{ marginBottom: 6 }}>
+          {t('notify.pb.links')}
+        </div>
+        {links && links.length === 0 && <div className="small muted">{t('notify.pb.noLinks')}</div>}
+        <div className="stack" style={{ gap: 4 }}>
+          {(links || []).map((row) => (
+            <div key={row.chat_id} className="row small">
+              <span className="grow">
+                {row.first_name} {row.last_name} <span className="muted">· {fmtDateTime(row.created_at)}</span>
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => unlink(row)}>
+                {t('notify.pb.unlink')}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </OptCard>
   );
 }
 

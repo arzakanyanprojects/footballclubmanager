@@ -6,6 +6,7 @@ const { openDatabase, checkIntegrity } = require('./db');
 const runMarker = require('./runMarker');
 const { createService, DEFAULT_TEMPLATES } = require('./service');
 const notify = require('./notify');
+const { startParentBot, checkParentBot } = require('./parentBotPoller');
 const network = require('./network');
 const firewall = require('./firewall');
 const PizZip = require('pizzip');
@@ -53,6 +54,8 @@ let cloudTimer = null;
 let cloudFirstTimer = null;
 let backups = null; // power-safe backups (host only)
 let notifier = null;
+let parentBotPoller = null;
+let parentBotOnWrite = null;
 let hostClubName = ''; // client: the club name the main computer reported (monitoring only)
 let startInfo = { startedAt: Date.now(), lastStop: null }; // for the monitoring status (kept even when the notice is dismissed)
 // Error reporting to the monitoring server (off while the server address is empty). Fully isolated: see telemetry/runtime.js.
@@ -174,6 +177,8 @@ function stopBackend() {
   backups = null;
   notifier?.stop();
   notifier = null;
+  parentBotPoller?.stop();
+  parentBotPoller = null;
   host?.close();
   host = null;
   remote?.stop();
@@ -183,6 +188,20 @@ function stopBackend() {
   } catch {}
   db = null;
   service = null;
+}
+
+// The parents' bot reads messages on the host only, with a working database and the switch on.
+function restartParentBot() {
+  parentBotPoller?.stop();
+  parentBotPoller = null;
+  const p = notifyCfg().parentBot || {};
+  if (config.mode !== 'host' || !db || dbDamaged || !service || !p.enabled || !p.token) return;
+  parentBotPoller = startParentBot({
+    getConfig: notifyCfg,
+    getService: () => service,
+    logger,
+    onHandled: () => parentBotOnWrite?.(),
+  });
 }
 
 async function startBackend() {
@@ -206,19 +225,19 @@ async function startBackend() {
       }
     }
     backups = createBackups({ getDb: () => db, dir: backupDir(), blocked: () => dbDamaged });
-    service = createService(db, {
-      onWrite: () => {
-        dataVersion++;
-        backups?.markChanged();
-        copies?.markChanged();
-        notifyChanged();
-        notifier?.sendNow(); // receipts / alerts go out right away
-      },
-      getNotify: notifyCfg,
-    });
+    const onWrite = () => {
+      dataVersion++;
+      backups?.markChanged();
+      copies?.markChanged();
+      notifyChanged();
+      notifier?.sendNow(); // receipts / alerts go out right away
+    };
+    service = createService(db, { onWrite, getNotify: notifyCfg });
+    parentBotOnWrite = onWrite; // the parents' bot writes the database outside the RPC path
     notifier = notify.startWorker({
       getConfig: notifyCfg,
       getService: () => service,
+      onChanged: onWrite, // the parents' reminders are rows written outside the RPC path
       getAttachment: (m) => buildReportAttachment(service, JSON.parse(m.attachment)),
       saveState: (patch) => {
         config.notify = notify.merge(notifyCfg(), { state: patch });
@@ -239,6 +258,7 @@ async function startBackend() {
       }
     }
     service.ensureMonthlyCharges();
+    restartParentBot(); // only now: the host start-up got this far with a usable database
     if (lastStop && !lastStop.lastAction) {
       try {
         lastStop.lastAction = service.lastAction();
@@ -830,14 +850,22 @@ function registerIpc() {
   handle('notify:set', (_e, patch) => {
     if (config.mode !== 'host') return notifyState();
     const before = notifyCfg();
-    const next = notify.merge(before, patch);
+    // The scheduler's progress (state) belongs to the worker: a stale copy from the card must not overwrite it.
+    const { state: _ignored, ...settingsPatch } = patch || {};
+    const next = notify.merge(before, settingsPatch);
     // Switching on monthly summaries / automatic reminders starts with next month, not right away.
     const month = new Date().toISOString().slice(0, 7);
     if (next.monthly.enabled && !before.monthly.enabled) next.state = { ...next.state, monthly: month };
     if (next.reminders.auto && !before.reminders.auto) next.state = { ...next.state, reminders: month };
+    // Same for the parents' day-16 reminder: it starts with the next 16th, so old debts don't flood parents.
+    if (next.parentBot.reminder16 && !before.parentBot.reminder16) next.state = { ...next.state, parentReminderFrom: notify.reminderFrom(new Date()) };
     if (patch?.telegram?.chats) next.telegram.chats = patch.telegram.chats; // lists are replaced, not merged
+    // One token = one reader: the staff bot's token would make the two bots fight over getUpdates.
+    const pbToken = String(next.parentBot.token || '').trim();
+    if (pbToken && pbToken === String(next.telegram.token || '').trim()) return { ...notifyState(), error: 'SAME_TOKEN' };
     config.notify = next;
     saveConfig();
+    if (before.parentBot.enabled !== next.parentBot.enabled || before.parentBot.token !== next.parentBot.token) restartParentBot();
     return notifyState();
   });
   const attempt = async (fn) => {
@@ -865,6 +893,15 @@ function registerIpc() {
       return chats.length;
     })
   );
+  handle('notify:parentBotStatus', () => (parentBotPoller ? parentBotPoller.status() : { state: 'off' }));
+  handle('notify:parentBotCheck', async () => {
+    const r = await attempt(() => checkParentBot(fetch, notifyCfg().parentBot?.token));
+    if (!r.ok) return { ok: false, reason: 'failed', error: r.detail };
+    // The token works again (fixed, or the other reader is gone): start the reader that gave up.
+    const st = parentBotPoller?.status().state;
+    if (r.result.ok && (st === 'conflict' || st === 'badToken')) restartParentBot();
+    return r.result; // { ok: false, reason: 'badToken' | 'offline' | 'failed', error } tells the card what to say
+  });
   handle('notify:findChats', () => attempt(() => notify.findChats(notifyCfg())));
   handle('notify:run', (_e, kind) =>
     attempt(() => {
@@ -1627,6 +1664,8 @@ if (!app.requestSingleInstanceLock()) {
     } catch (err) {
       if (config.mode === 'host') {
         dbDamaged = true;
+        parentBotPoller?.stop(); // never keep answering parents on a database that failed to start up
+        parentBotPoller = null;
         if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = `${err.message}`.slice(0, 300);
       }
       logger.error('db', 'Could not open the database', err);

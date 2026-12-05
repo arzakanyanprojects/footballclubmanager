@@ -223,6 +223,8 @@ function createAuth({ all, one, run, AppError, log }) {
 
     'notify.remind': 'payments.remind',
     'notify.outbox': 'settings.notify',
+    'parentBot.links': 'settings.notify',
+    'parentBot.unlink': 'settings.notify',
     'automations.list': 'settings.automations',
     'automations.save': 'settings.automations',
     'automations.delete': 'settings.automations',

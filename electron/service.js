@@ -13,6 +13,7 @@ class AppError extends Error {
 }
 const { createLocks, mondayOf } = require('./locks');
 const { createAutomations } = require('./automations');
+const { createParentBot } = require('./parentBot');
 
 // Email texts parents get (editable in Settings → Notifications). {placeholders} are filled in.
 const DEFAULT_TEMPLATES = {
@@ -1764,6 +1765,14 @@ function createService(db, { onWrite, getNotify } = {}) {
         { limit: Math.min(int(limit, 50), 500) }
       ),
 
+    // Parents' Telegram bot: chats linked to students, and unlinking one.
+    'parentBot.links': () => parentBot.links(),
+    'parentBot.unlink': ({ chatId }, ctx) => {
+      const who = parentBot.unlink(chatId);
+      if (who) log(ctx, 'parentBot.unlink', `${who.first_name} ${who.last_name}`, who.student_id);
+      return true;
+    },
+
     // A WhatsApp / Viber message opened for a parent (sent by a person from their own app): kept in history.
     'notify.messenger': ({ studentId, channel, kind }, ctx) => {
       if (!one('SELECT id FROM students WHERE id = :id', { id: studentId })) throw new AppError('NOT_FOUND');
@@ -3130,7 +3139,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     return [...dates].sort();
   }
 
-  const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs)$/;
+  const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs|links)$/;
   Object.assign(methods, auth.methods);
   // «Ավտոմատացումներ» (electron/automations.js).
   const automations = createAutomations(
@@ -3392,6 +3401,10 @@ function createService(db, { onWrite, getNotify } = {}) {
   const outbox = {
     pending: () => all(`SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 20`),
     sent: (id) => run(`UPDATE outbox SET status = 'sent', sent_at = datetime('now', 'localtime'), error = NULL WHERE id = :id`, { id }),
+    // One try for a parents' reminder: take the row (only while still pending) and mark it before sending.
+    claim: (id) => run(`UPDATE outbox SET status = 'failed', error = 'interrupted', attempts = attempts + 1 WHERE id = :id AND status = 'pending'`, { id }).changes > 0,
+    // The send surely never left this PC (no network): give the try back.
+    requeue: (id) => run(`UPDATE outbox SET status = 'pending', error = NULL, attempts = MAX(attempts - 1, 0) WHERE id = :id AND status = 'failed' AND error = 'interrupted'`, { id }),
     failed: (id, error, final) =>
       run(`UPDATE outbox SET attempts = attempts + 1, error = :error, status = CASE WHEN :final = 1 THEN 'failed' ELSE status END WHERE id = :id`, {
         id,
@@ -3405,6 +3418,9 @@ function createService(db, { onWrite, getNotify } = {}) {
     // A report's rows for an email attachment (electron/reportAttachment.js); the whole club, no sign-in.
     reportRows: (p) => methods['reports.sheet'](p, {}),
   };
+
+  // The parents' Telegram bot (linking chats to students); polling and sending live in notify.js.
+  const parentBot = createParentBot({ db, all, one, run, relatedOf, getNotify });
 
   // Applications made before the half-month rule freed every month they touched: recalculate them once.
   function recalcOldAbsences() {
@@ -3449,7 +3465,7 @@ function createService(db, { onWrite, getNotify } = {}) {
   }
 
   return {
-    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc,
+    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc, parentBot,
     // For the per-minute timer on the main computer (electron/notify.js): scheduled rules.
     automations: {
       tick: (now) => {

@@ -312,6 +312,47 @@ export default function StudentProfile({ id, nav }) {
               </Button>
             </div>
           )}
+          {/* «Անհատական» student: only what its edit form has (Individual.jsx StudentFields), not the full student card. */}
+          {ind ? (
+            <FormSection icon={UserRound} title={t('form.student')}>
+              <div className="grid-2">
+                <Ro label={t('students.firstName')} value={s.first_name} />
+                <Ro label={t('students.lastName')} value={s.last_name} />
+                <Ro label={t('individual.parentFirstName')} value={s.parent_first_name} />
+                <Ro label={t('individual.phone')} value={s.parent_phone} />
+                <Ro label={t('individual.birthYear')} value={s.birth_year || s.birth_date?.slice(0, 4)} />
+                <Ro label={t('individual.group')} value={t('individual.groupTag')} />
+                <Ro label={t('individual.coach')} value={s.coach} />
+                <Ro
+                  label={t('individual.service')}
+                  value={s.service && (seesPayments && s.monthly_fee != null ? `${s.service} — ${money(s.monthly_fee, currency)}` : s.service)}
+                />
+                <Ro label={t('individual.startMonth')} value={fmtDate(s.join_date)} />
+                <Ro label={t('individual.status')} value={t(s.status === 'inactive' ? 'individual.inactive' : 'individual.active')} />
+                {/* Data the individual form doesn't have (e.g. a student who was moved to individual): shown only when
+                    filled, so nothing stored is hidden. */}
+                {[
+                  ['students.patronymic', s.patronymic],
+                  ['students.birthDate', s.birth_date && fmtDate(s.birth_date)],
+                  ['students.documentNo', s.document_no],
+                  ['students.contractNo', s.contract_no],
+                  ['parent.lastName', s.parent_last_name],
+                  ['parent.ssn', s.parent_ssn],
+                  ['parent.docNo', s.parent_doc_no],
+                  ['parent.docIssuer', s.parent_doc_issuer],
+                  ['parent.docDate', s.parent_doc_date && fmtDate(s.parent_doc_date)],
+                  ['parent.messenger', s.parent_messenger],
+                  ['parent.email', s.parent_email],
+                  ['parent.address', s.parent_address],
+                ]
+                  .filter(([, v]) => v != null && String(v).trim() !== '')
+                  .map(([k, v]) => (
+                    <Ro key={k} label={t(k)} value={v} />
+                  ))}
+              </div>
+            </FormSection>
+          ) : (
+          <>
           <FormSection icon={UserRound} title={t('form.student')}>
             <div className="grid-3">
               <Ro label={t('students.firstName')} value={s.first_name} />
@@ -360,6 +401,8 @@ export default function StudentProfile({ id, nav }) {
               {s.status === 'inactive' && s.unilateral === 1 && <Ro label={t('terminate.unilateral')} value={t('common.yes')} />}
             </div>
           </FormSection>
+          </>
+          )}
           <div className="small muted">
             {t('students.createdAt')}: {fmtDateTime(s.created_at)}
           </div>

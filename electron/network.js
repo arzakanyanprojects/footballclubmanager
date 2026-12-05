@@ -8,7 +8,7 @@ const { randomUUID } = require('crypto');
 const DISCOVERY_PORT = 47801;
 const DISCOVERY_PING = 'FCMANAGER_DISCOVER';
 const MAX_BODY = 20 * 1024 * 1024;
-const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs)$/; // same as service.js
+const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs|links)$/; // same as service.js
 const RETRY_DELAYS = [1000, 3000, 6000, 10000]; // ms between the repeats of a call that could not reach the host (~20 s)
 
 function localAddresses() {

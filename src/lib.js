@@ -9,7 +9,7 @@ export class RpcError extends Error {
   }
 }
 
-const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status)$/;
+const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|links)$/;
 
 export async function rpc(method, params) {
   const r = await window.fc.rpc(method, params);

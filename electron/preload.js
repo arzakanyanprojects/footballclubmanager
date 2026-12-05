@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('fc', {
     testEmail: (to) => ipcRenderer.invoke('notify:testEmail', to),
     testTelegram: () => ipcRenderer.invoke('notify:testTelegram'),
     findChats: () => ipcRenderer.invoke('notify:findChats'),
+    parentBotStatus: () => ipcRenderer.invoke('notify:parentBotStatus'),
+    parentBotCheck: () => ipcRenderer.invoke('notify:parentBotCheck'),
     run: (kind) => ipcRenderer.invoke('notify:run', kind),
   },
   openTemp: (file) => ipcRenderer.invoke('file:openTemp', file),
