@@ -8,6 +8,39 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
+## Side menu in blocks: «Կառավարում» and «Կարգավորումներ»
+
+**Added:** 2026-12-05 · **Status:** idea (owner's sketch) · **Size:** small (~1–2 days incl. QA)
+
+### What we want
+Split the left side menu into two titled blocks (owner's sketch, 2026-12-05):
+- **Կառավարում / Management** (top): Սաներ, Հաշվետվություններ, Խմբեր, Հաճախումներ, Դասացուցակ,
+  Պայմանագրեր, Անհատական — the same items as today.
+- **Կարգավորումներ / Settings** (bottom, above the connection status and the user): menu items
+  **Կարգավորումներ**, **Մատյան**, **Ակումբ**, **Ավտոմատացումներ**. Մատյան, Ակումբ and Ավտոմատացումներ are
+  today tabs inside Settings (`src/pages/Settings.jsx`: `activity`, `club`, `automations`); they become
+  their own menu items and leave the Settings tab bar. The other Settings tabs stay where they are.
+
+### How (notes for the work)
+- `src/App.jsx` side menu: `navItems` gets a block for each item; a small block title (muted, small
+  caps) above each block. A block with no visible items (permissions) shows no title.
+- The three new items use the same permissions as their tabs today (`settings.club`, `settings.log`,
+  `settings.automations`) and the same icons (Building2, History, Workflow).
+- Old links that open those tabs (`nav('settings', { tab: 'activity' | 'club' | 'automations' })`)
+  must open the new pages; the active-item highlight must follow.
+- Texts that say "Կարգավորումներ → Ավտոմատացումներ" (e.g. `notify.movedToAutomations`) → just
+  "Ավտոմատացումներ".
+- New strings (hy + en): block titles «Կառավարում» / "Management", «Կարգավորումներ» / "Settings".
+- Check small screens (laptop 768 px high): the menu must scroll, not hide the bottom block.
+- QA on the main PC and a secondary PC, with an admin and a limited user.
+
+### Open questions for the owner
+- Keep «Կարգավորումներ» as the first item of the bottom block (as sketched), or rename it, e.g.
+  «Ընդհանուր» / "General", since the block title is already «Կարգավորումներ»?
+- Order of the bottom items: Կարգավորումներ, Մատյան, Ակումբ, Ավտոմատացումներ (as written) — OK?
+
+---
+
 ## Web version of FC Manager (browser, no install)
 
 **Added:** 2026-12-05 · **Status:** idea · **Size:** part A medium (~2–3 weeks), part B large (~2–3 months)
