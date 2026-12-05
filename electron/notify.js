@@ -51,8 +51,7 @@ async function sendEmail(cfg, { to, subject, text, attachments }) {
   await mailer(cfg).sendMail({ from, to, subject: subject || '', text, ...(attachments?.length ? { attachments } : {}) });
 }
 
-async function telegram(cfg, method, body) {
-  const token = cfg.telegram.token;
+async function telegramCall(token, method, body) {
   if (!token) throw new Error('Telegram bot token is not set');
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
@@ -65,10 +64,31 @@ async function telegram(cfg, method, body) {
   return data.result;
 }
 
+const telegram = (cfg, method, body) => telegramCall(cfg.telegram.token, method, body);
+
 const sendTelegram = (cfg, { chatId, text }) => {
   if (!cfg.telegram.enabled) throw new Error('Telegram is not set up');
   return telegram(cfg, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true });
 };
+
+// The parents' bot has its own token and switch, apart from the staff bot.
+const sendParentTelegram = (cfg, { chatId, text, reply_markup }) => {
+  const p = cfg.parentBot || {};
+  if (!p.enabled || !p.token) throw new Error('Parents bot is not set up');
+  return telegramCall(p.token, 'sendMessage', {
+    chat_id: chatId,
+    text,
+    disable_web_page_preview: true,
+    ...(reply_markup ? { reply_markup } : {}),
+  });
+};
+
+// First month the day-16 reminder may fire: this month if the 16th 12:00 is still ahead, else next.
+function reminderFrom(now) {
+  const late = now.getDate() > 16 || (now.getDate() === 16 && now.getHours() >= 12);
+  const d = new Date(now.getFullYear(), now.getMonth() + (late ? 1 : 0), 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
 
 // Chats that wrote to the bot recently (staff press "Start" in Telegram, then click "Find chats").
 async function findChats(cfg) {
@@ -102,6 +122,7 @@ function startWorker({ getConfig, saveState, getService, getAttachment }) {
             const attachments = m.attachment && getAttachment ? [await getAttachment(m)] : [];
             await sendEmail(cfg, { to: m.recipient, subject: m.subject, text: m.body, attachments });
           }
+          else if (m.channel === 'telegram-parent') await sendParentTelegram(cfg, { chatId: m.recipient, text: m.body });
           else await sendTelegram(cfg, { chatId: m.recipient, text: m.body });
           service.outbox.sent(m.id);
         } catch (err) {
@@ -129,14 +150,15 @@ function startWorker({ getConfig, saveState, getService, getAttachment }) {
 
   const sendTimer = setInterval(sendPending, 20 * 1000);
   const scheduleTimer = setInterval(schedule, 60 * 1000);
-  setTimeout(schedule, 10 * 1000);
+  const firstTimer = setTimeout(schedule, 10 * 1000);
   return {
     sendNow: sendPending,
     stop: () => {
       clearInterval(sendTimer);
       clearInterval(scheduleTimer);
+      clearTimeout(firstTimer); // else a stopped worker still fires once
     },
   };
 }
 
-module.exports = { DEFAULTS, merge, startWorker, sendEmail, sendTelegram, findChats };
+module.exports = { DEFAULTS, merge, startWorker, sendEmail, sendTelegram, findChats, telegramCall, sendParentTelegram, reminderFrom };

@@ -835,6 +835,8 @@ function registerIpc() {
     const month = new Date().toISOString().slice(0, 7);
     if (next.monthly.enabled && !before.monthly.enabled) next.state = { ...next.state, monthly: month };
     if (next.reminders.auto && !before.reminders.auto) next.state = { ...next.state, reminders: month };
+    // Same for the parents' day-16 reminder: it starts with the next 16th, so old debts don't flood parents.
+    if (next.parentBot.reminder16 && !before.parentBot.reminder16) next.state = { ...next.state, parentReminderFrom: notify.reminderFrom(new Date()) };
     if (patch?.telegram?.chats) next.telegram.chats = patch.telegram.chats; // lists are replaced, not merged
     config.notify = next;
     saveConfig();
