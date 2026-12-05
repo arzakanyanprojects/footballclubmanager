@@ -21,6 +21,7 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-11 | P1 | Report the database size without the WAL file | small |
 | BL-12 | P1 | CortixSoft credit inside the app | small |
 | BL-16 | P1 | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
+| BL-18 | P2 | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
 | BL-03 | P2 | Updates from our own server, then make the GitHub repo private | small–medium |
 | BL-06 | P2 | Password recovery | small–medium |
 | BL-07 | P2 | Admin platform on our server: see all clients at a glance | medium |
@@ -33,6 +34,69 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
 | BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
 | BL-02 | Done | Background reporting of logs and app errors to our server | medium |
+
+---
+
+## BL-18 · Telegram bot for parents: see the child's debt (and more)
+
+**Priority:** P2 · **Added:** 2026-12-05 · **Status:** idea · **Size:** first version small–medium (~1 week), full medium (~2–3 weeks)
+
+### What the owner wants
+A parent opens the club's Telegram bot, enters the child's contract number and sees what is owed.
+
+### What exists today (checked 2026-12-05)
+- A Telegram bot for **staff** only (Settings → Notifications: token, chats; `electron/notify.js`), used by
+  automations and summaries.
+- Payment reminders to **parents go by email only** (`sendReminders`); many parents have no email or don't read it.
+- Students have `parent_phone`, `parent_messenger`, `contract_no`.
+
+### Important: the contract number alone is not safe
+Contract numbers follow a pattern (`26-08-` + the next number), so anyone could try 1, 2, 3… and see other
+children's debts and names. **Proposal: verify the parent by phone number.** Telegram's "Share my phone
+number" button gives the bot the phone number of that Telegram account (Telegram confirms it; the parent cannot
+type someone else's). The bot links the chat to every child whose `parent_phone` matches.
+- Option: contract number **plus** the shared phone must match the same child (stricter).
+- If the phone does not match: "Please contact the club" (no hint whether the contract exists).
+- Rate limit + lock after a few wrong tries; the parent can unlink ("Stop"); staff can unlink a chat.
+- Show only what the parent needs: the child's first name, the months owed and the total; no other data.
+
+### Ideas (first version → later)
+First version:
+1. **Debt:** total owed, by month (e.g. «Դեկտեմբեր — 30 000», «Հունվար — 12 500 (½ ամիս)»), due date,
+   overdue mark; several children → one list each.
+2. **How to pay:** the club's payment details / address / working hours (text from Settings).
+3. **Languages:** hy (default), en (ru later if wanted).
+Later:
+4. **Reminders by Telegram** instead of (or with) email: the existing "Send payment reminders" automation
+   gets a Telegram channel → much more read than email.
+5. **Payment confirmation:** "Payment received: 30 000, December, ՀԴՄ receipt № …" right after it is saved.
+6. **Club announcements:** closures (16 Dec – 15 Jan), schedule changes, sent to all linked parents or a group.
+7. **Timetable and attendance** of the child (this month: present / absent).
+8. Staff side: a "Parents in the bot" list (who is linked, unlink), and a count on the dashboard.
+(Online payment in the bot: not planned — online card payments were dropped by the owner.)
+
+### Where the bot runs (decision for the owner)
+- **A. On the club's main PC (recommended for the first version):** the app already talks to Telegram; it reads
+  the bot's messages (polling, no server and no open port needed) and answers from the live database.
+  Fits the architecture decision (main PC = source of truth). Limit: answers only while the main PC is on and
+  online; during a power cut the parent waits (the bot can queue and answer later, or the VPS can reply
+  "the club's system is offline, try later").
+- **B. On our VPS (later, if 24/7 is needed):** the main PC sends only small debt summaries (no names, no
+  phones in plain text) to the server; works when the club PC is off, but puts parent-facing data on our
+  server → privacy agreement; ties into BL-07 (panel) and BL-01.
+- One bot per client (the club's own name and logo, its own token) — not one CortixSoft bot for everybody.
+
+### Other notes
+- Parents' consent: a short privacy text the first time; the club's agreement with parents should mention it.
+- Works on host only (secondary PCs never answer the bot, so no double replies).
+- Power cuts: linking a chat is a small atomic save; replies are idempotent (Telegram `update_id` stored
+  so nothing is answered twice after a restart).
+- New strings hy + en; tests for phone matching (+374 / 0… formats), rate limits, unlinking.
+
+### Open questions for the owner
+- Phone check (recommended) or contract number + phone?
+- First version only debt + how to pay, or also reminders by Telegram straight away?
+- Main PC (A) is fine for a start, or must it answer 24/7 (B)?
 
 ---
 
