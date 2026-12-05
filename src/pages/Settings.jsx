@@ -5,7 +5,7 @@ import { FeaturesSettings } from '../components/Features';
 import { AboutSettings } from '../components/About';
 import { useT, monthName } from '../i18n';
 import { feeShares, parseHolidays } from '../holidays';
-import { useRpc, rpc, fmtDateTime, currentPeriod, fitImage } from '../lib';
+import { useRpc, rpc, fmtDateTime, currentPeriod, fitImage, money } from '../lib';
 import { HdmSettings } from '../components/Hdm';
 import { ThermalSettings } from '../components/Thermal';
 import { UpdateSettings } from '../components/Updates';
@@ -14,7 +14,7 @@ import { MyAccount, UsersSettings, useAuth } from '../components/Auth';
 import DataManagement from '../components/DataManagement';
 import ActivityLog from '../components/ActivityLog';
 import { useEditLock } from '../components/Locks';
-import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, useConfirm, useToast } from '../components/ui';
+import { Badge, BrandLogo, Button, Field, Loading, Segmented, Tabs, useAction, useClub, useConfirm, useToast } from '../components/ui';
 import { INDIVIDUAL_SERVICES } from './Individual';
 import { diagnosticsStatus, formatSentAt } from '../diagnosticsText.mjs';
 
@@ -54,9 +54,9 @@ export default function Settings({ route, nav, appState, setAppState }) {
     (!auth.required || auth.user?.is_admin) && { id: 'users', label: t('users.tab'), icon: UserCog },
     (!auth.required || auth.user?.is_admin) && { id: 'features', label: t('features.tab'), icon: ToggleRight },
     { id: 'about', label: t('about.tab'), icon: Info },
-    // «Գնացուցակ»: the prices set in the program (today the individual lessons'). Seen with the Individual menu,
-    // changed with the «Ակումբի տվյալներ» tick, as when it was on the Club page.
-    auth.can('individual.view') && { id: 'prices', label: t('prices.tab'), icon: Tags },
+    // «Գնացուցակ»: the groups' fees (information only, set in each group's form) and the individual lessons' prices
+    // (seen with the Individual menu, changed with the «Ակումբի տվյալներ» tick, as when they were on the Club page).
+    auth.canAny('payments.view', 'individual.view') && { id: 'prices', label: t('prices.tab'), icon: Tags },
   ].filter(Boolean);
   const [picked, setTab] = useState(route.tab || tabs[0].id);
   const tab = tabs.some((x) => x.id === picked) ? picked : tabs[0].id;
@@ -79,7 +79,12 @@ export default function Settings({ route, nav, appState, setAppState }) {
         {tab === 'notify' && <NotifySettings />}
         {tab === 'features' && <FeaturesSettings />}
         {tab === 'about' &&<AboutSettings appState={appState} />}
-        {tab === 'prices' && <IndividualPrices />}
+        {tab === 'prices' && (
+          <>
+            {auth.can('payments.view') && <GroupFees />}
+            {auth.can('individual.view') && <IndividualPrices />}
+          </>
+        )}
       </div>
     </>
   );
@@ -252,6 +257,53 @@ function ContractNumbering() {
 }
 
 // «Անհատական պարապմունքների գներ»: the monthly package price of each individual service (menu «Անհատական»).
+// «Ուսումնամարզական» and «Առաջնություն» in «Գնացուցակ»: for information only. Each group keeps its own fee (changed
+// in the group's form, «Խմբեր»); here the fees of the groups in use, one line per fee with the groups that have it.
+function GroupFees() {
+  const t = useT();
+  const { currency } = useClub();
+  const { data } = useRpc('groups.list');
+  if (!data) return null;
+  const kinds = [
+    ['training', (g) => !g.championship],
+    ['championship', (g) => !!g.championship],
+  ];
+  return (
+    <div className="card settings-section">
+      <div className="card-head">
+        <Tags size={17} />
+        <h3>{t('prices.groupsTitle')}</h3>
+      </div>
+      <div className="card-pad">
+        <div className="small muted">{t('prices.groupsText')}</div>
+        <div className="grid-2">
+          {kinds.map(([kind, of]) => {
+            const groups = data.filter((g) => !g.archived && of(g));
+            const fees = [...new Set(groups.map((g) => Number(g.monthly_fee) || 0))].sort((a, b) => a - b);
+            return (
+              <Field key={kind} label={t(`prices.${kind}`)}>
+                {fees.length === 0 ? (
+                  <div className="muted">—</div>
+                ) : (
+                  fees.map((fee) => (
+                    <div key={fee}>
+                      <span className="strong">{money(fee, currency)}</span>
+                      <span className="small muted">
+                        {' · '}
+                        {groups.filter((g) => (Number(g.monthly_fee) || 0) === fee).map((g) => g.name).join(', ')}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </Field>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function IndividualPrices() {
   const t = useT();
   const act = useAction();
