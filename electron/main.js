@@ -1615,7 +1615,8 @@ if (!app.requestSingleInstanceLock()) {
       saveConfig(); // don't leave the broken / missing file on disk until the next save
     }
     authToken = config.authToken || null;
-    hdm.setSeqFile(path.join(userDir(), 'hdm-seq.json')); // the ՀԴՄ request numbers never go down (code 104)
+    // The ՀԴՄ request numbers never go down (code 104).
+    hdm.setSeqFile(path.join(userDir(), 'hdm-seq.json'), { warn: (msg) => logger.warn('hdm', msg) });
     // A marker left by the previous run = it did not end with a clean quit.
     lastStop = runMarker.describeStop(runMarker.begin(userDir(), { version: app.getVersion() }));
     startInfo = { startedAt: Date.now(), lastStop: lastStop ? { unclean: !!lastStop.unclean, at: lastStop.at } : null };

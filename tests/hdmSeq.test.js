@@ -26,12 +26,16 @@ function fakeDevice(minSeq) {
         const payload = buf.subarray(12, 12 + len);
         buf = buf.subarray(12 + len);
         const answer = (code, body) => {
-          const data = body ? encrypt(op === 2 ? passwordKey('pw') : SESSION_KEY, body) : Buffer.alloc(0);
+          const data = body ? encrypt(op <= 2 ? passwordKey('pw') : SESSION_KEY, body) : Buffer.alloc(0);
           const h = Buffer.alloc(11);
           h.writeUInt16BE(code, 5);
           h.writeUInt16BE(data.length, 7);
           sock.write(Buffer.concat([h, data]));
         };
+        if (op === 1) {
+          answer(200, { list: { c: [{ id: 1, name: 'A', deps: [1] }], d: [{ id: 1, name: 'D', type: 1 }] } });
+          continue;
+        }
         if (op === 2) {
           answer(200, { key: SESSION_KEY.toString('base64') });
           continue;
@@ -106,6 +110,7 @@ test('the highest seq is saved and read back after a restart, even with the cloc
     server.close();
     hdm.setSeqFile(path.join(dir, 'none.json'));
     hdm._seq.last = 0;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -120,7 +125,41 @@ test('a device hours ahead: a clear HDM_SEQ error, nothing printed, its number l
     assert.equal(r.uncertain, false);
     assert.equal(dev.receipts, 0);
     assert.equal(dev.last, far);
+    // The refused numbers are not kept: pressing "try again" doesn't climb towards the device's number.
+    assert.ok(hdm._seq.last <= nowSeq() + 1000, `kept ${hdm._seq.last - nowSeq()} ms ahead`);
+    assert.equal((await hdm.printReceipt(settings(port), receipt)).error, 'HDM_SEQ');
+    assert.ok(hdm._seq.last <= nowSeq() + 1000);
+    assert.equal(dev.receipts, 0);
   } finally {
     server.close();
+  }
+});
+
+test('never more than 15 minutes past our clock: a device 20 minutes ahead is refused with HDM_SEQ', async () => {
+  hdm._seq.last = 0;
+  const { dev, server, port } = await fakeDevice(nowSeq() + 20 * 60e3);
+  try {
+    assert.equal((await hdm.printReceipt(settings(port), receipt)).error, 'HDM_SEQ');
+    assert.equal(dev.receipts, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('"test connection" shows HDM_SEQ when the device refuses our numbers, ok otherwise', async () => {
+  hdm._seq.last = 0;
+  const ahead = await fakeDevice(nowSeq() + 3 * 3600e3);
+  const fine = await fakeDevice(nowSeq() - 60e3);
+  try {
+    const bad = await hdm.testConnection(settings(ahead.port));
+    assert.equal(bad.ok, true);
+    assert.equal(bad.result.login, 'HDM_SEQ');
+    hdm._seq.last = 0;
+    const good = await hdm.testConnection(settings(fine.port));
+    assert.equal(good.result.login, 'ok');
+    assert.equal(good.result.operators.length, 1);
+  } finally {
+    ahead.server.close();
+    fine.server.close();
   }
 });

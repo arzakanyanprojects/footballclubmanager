@@ -166,9 +166,7 @@ async function call(conn, op, key, body, waitMs = 30000) {
     if (data.length) {
       try {
         why = ': ' + JSON.stringify(decrypt(key, data)).slice(0, 200);
-      } catch {
-        why = ': ' + data.toString('utf8').replace(/[^\x20-\x7e԰-֏]/g, '').slice(0, 200);
-      }
+      } catch {} // not readable: show nothing rather than garbage
     }
     const err = new HdmError(CODES[code] || 'HDM_DEVICE_ERROR', `ՀԴՄ code ${code}${why}`);
     err.deviceCode = code;
@@ -187,14 +185,18 @@ async function call(conn, op, key, body, waitMs = 30000) {
 // They are the clock in milliseconds since 1970, the usual convention, so they stay in step with other programs
 // (milliseconds since 2024 were far below ՀԾ's numbers: one ՀԾ receipt blocked us). The highest one used is saved
 // (power-safe), so a clock moved back, or a restart, never makes them go down. When the device still answers 104
-// (another computer's clock a little ahead), the session is tried again with a slightly higher number — only a few
-// minutes at most, so we never push the device's number far ahead and block the other programs in turn.
+// (another computer's clock a little ahead), the session is tried again with a slightly higher number, but never
+// more than SEQ_MAX_AHEAD past this computer's clock — so computers with different clocks can't ratchet the device's
+// number ahead and block the other programs in turn. Numbers tried and refused are not kept.
 const SEQ_EPOCH = 0;
 const SEQ_BUMPS = [1e3, 10e3, 60e3, 5 * 60e3, 15 * 60e3]; // ms ahead of the clock
+const SEQ_MAX_AHEAD = 15 * 60e3;
 let lastSeq = 0;
 let seqFile = null;
-function setSeqFile(file) {
+let seqWarn = () => {};
+function setSeqFile(file, { warn } = {}) {
   seqFile = file;
+  if (warn) seqWarn = warn;
   const { data } = require('./safeFile').readJsonSafe(file);
   if (data && Number.isSafeInteger(data.last) && data.last > lastSeq) lastSeq = data.last;
 }
@@ -204,12 +206,20 @@ function useSeq(n) {
   if (seqFile) {
     try {
       require('./safeFile').writeJsonSafe(seqFile, { last: n }, 0, { backup: false });
-    } catch {}
+    } catch (err) {
+      seqWarn(`could not save the ՀԴՄ request number: ${err.message}`);
+    }
   }
   return n;
 }
-const nextSeq = () => useSeq(Math.max(lastSeq + 1, Date.now() - SEQ_EPOCH));
-const bumpSeq = (ms) => useSeq(Math.max(lastSeq, Date.now() - SEQ_EPOCH) + ms);
+const clockSeq = () => Date.now() - SEQ_EPOCH;
+const nextSeq = () => useSeq(Math.max(lastSeq + 1, clockSeq()));
+// The next number to try after a 104, or null when it would go too far past the clock.
+function bumpSeq(ms) {
+  const now = clockSeq();
+  const n = Math.max(lastSeq, now) + ms;
+  return n - now > SEQ_MAX_AHEAD ? null : useSeq(n);
+}
 
 function check(s) {
   if (!s.host || !s.port) throw new HdmError('HDM_NOT_CONFIGURED', 'address');
@@ -217,15 +227,20 @@ function check(s) {
 }
 
 // connect → login → fn(session) → logout → close. A request refused for its sequence number (code 104) was not
-// carried out, so the whole session is tried again with a higher number.
+// carried out; when it was the session's FIRST request nothing else ran either, so the whole session is tried
+// again with a higher number. (A 104 on a later request is not retried: the earlier one already ran.)
 async function session(s, fn) {
+  const before = lastSeq;
   for (let i = 0; ; i++) {
     try {
       return await sessionOnce(s, fn);
     } catch (err) {
-      if (err.deviceCode !== 104) throw err;
-      if (i >= SEQ_BUMPS.length) throw new HdmError('HDM_SEQ', err.detail);
-      bumpSeq(SEQ_BUMPS[i]);
+      if (err.deviceCode !== 104 || !err.firstRequest) throw err;
+      if (i >= SEQ_BUMPS.length || bumpSeq(SEQ_BUMPS[i]) == null) {
+        // None of the higher numbers was accepted: don't keep them, so trying again doesn't climb further.
+        if (lastSeq > before) useSeq(Math.max(before, clockSeq()));
+        throw new HdmError('HDM_SEQ', err.detail);
+      }
     }
   }
 }
@@ -237,7 +252,16 @@ async function sessionOnce(s, fn) {
     const login = await call(conn, OP.login, passwordKey(s.hdmPassword), { password: s.hdmPassword, cashier: Number(s.cashier), pin: String(s.password) });
     if (!login.key) throw new HdmError('HDM_SESSION', 'no session key');
     const key = Buffer.from(login.key, 'base64');
-    const op = (code, body = {}, waitMs) => call(conn, code, key, { seq: nextSeq(), ...body }, waitMs);
+    let requests = 0;
+    const op = async (code, body = {}, waitMs) => {
+      const first = ++requests === 1;
+      try {
+        return await call(conn, code, key, { seq: nextSeq(), ...body }, waitMs);
+      } catch (err) {
+        if (first) err.firstRequest = true;
+        throw err;
+      }
+    };
     try {
       return await fn(op);
     } finally {
@@ -420,7 +444,9 @@ async function testConnection(settings) {
     };
     if (settings.cashier && settings.password) {
       try {
-        await session(settings, async () => true);
+        // One request with a seq (a logout, which changes nothing), so a device refusing our numbers (104) shows
+        // here rather than at the first payment.
+        await session(settings, (op) => op(OP.logout));
         out.login = 'ok';
       } catch (err) {
         out.login = err.code || 'HDM_DEVICE_ERROR';
