@@ -8,6 +8,60 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
+## Web version of FC Manager (browser, no install)
+
+**Added:** 2026-12-05 · **Status:** idea · **Size:** part A medium (~2–3 weeks), part B large (~2–3 months)
+
+### What we want
+Use FC Manager from a web browser, without installing the app, in two cases:
+- **A. Secondary PCs on the client's network** (no HDM): open `http://<main PC>:<port>` in a browser and
+  work exactly like a secondary FC Manager does today. The **main PC stays the source of truth**.
+- **B. A client whose main PC has no HDM, with the database on our server**: the client has no main PC at
+  all; staff log in to a web page and the client's database lives on the VPS.
+
+### Why it is doable (what the code already has)
+- Every screen talks to the data through one call, `window.fc.rpc(method, params)` (94 uses in `src/`),
+  and the main PC already answers the same calls over HTTP (`POST /rpc` in `electron/network.js`).
+- `electron/service.js` (~150 methods) and `db.js` do not use Electron → they can run in plain Node,
+  on the main PC or on the server.
+- Request ids (`rid`) already stop double saves when a network call is repeated.
+
+### Part A — browser on the client's network (medium, ~2–3 weeks)
+- The main PC also serves the built screens (the same React bundle) next to `/rpc`.
+- A small browser version of `window.fc`: `rpc` → `fetch('/rpc')`; desktop-only things hidden in the
+  browser (backups, Google Drive, firewall, setup, updates, HDM printing, choosing folders).
+- **Login instead of the club access code**: the browser must never keep the client's access code. The
+  user signs in with the normal user/password → a session cookie (HttpOnly, expires, logout); roles and
+  permissions stay as they are.
+- Files: Excel/Word exports and reports become browser downloads; normal (non-fiscal) printing through
+  the browser's print dialog. **No ՀԴՄ fiscal receipts from the browser** — those stay on the main PC.
+- Plain HTTP on the local network (as the app uses today); HTTPS only if it is opened from outside.
+- Settings → a switch "Allow browser access" (off by default), the address to open, and the firewall check.
+- Remote staff outside the club: through the VPN item, or later through our server (relay).
+- Tests + QA in Chrome/Edge; hy/en for every new text.
+
+### Part B — client database on our server, no main PC (large, ~2–3 months)
+**Changes the architecture decision of 2026-12-02** (main PC = source of truth): needs the owner's
+decision, only for clients **without HDM** who accept "no internet = no work".
+- A headless FC Manager server on the VPS: one process (or one database file) per client, the same
+  `service.js`, web screens from part A, HTTPS on `*.cortixsoft.com`.
+- Internet-facing security: strong logins, rate limits, optional 2FA, lock-out, audit of logins; each
+  client fully separated from the others.
+- Our backups of each client's database (hourly + daily, off-site copy), monitoring and alerts; we carry
+  the uptime and the children's personal data → privacy agreement with each client.
+- Moving a client: desktop → server (upload their database) and back (download it) without losing or
+  doubling payments.
+- Ties into licences (who may use it, until when), the admin panel (create/stop a client) and the
+  "separate codebase per client" and "VPS failover" items, which need the same headless server.
+- Every action ~100–200 ms slower than on the local network; no work during internet/router outages.
+
+### Suggested order
+1. Part A first: useful at once for existing clients, keeps the current design, and builds the
+   browser screens that part B needs.
+2. Part B after licences and the encrypted-copies work, starting with one test client.
+
+---
+
 ## Server control from the CortixSoft Telegram bot (maintenance buttons)
 
 **Added:** 2026-12-04 · **Status:** idea · **Size:** medium
