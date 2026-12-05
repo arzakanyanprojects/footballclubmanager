@@ -2356,6 +2356,27 @@ function createService(db, { onWrite, getNotify } = {}) {
           }
         }
       }
+      // The ՀԴՄ receipt number typed by hand: a receipt printed from another program (ՀԾ) or a corrected number.
+      // Only for a paid payment. Emptied → the payment has no receipt (it can be printed again).
+      if (p.hdmReceipt !== undefined && c.status === 'paid') {
+        const receipt = String(p.hdmReceipt ?? '').trim().slice(0, 30) || null;
+        if (receipt !== (c.hdm_receipt || null)) {
+          if (receipt) {
+            run(
+              `UPDATE charges SET hdm_receipt = :receipt, hdm_at = IFNULL(hdm_at, datetime('now', 'localtime')),
+                      hdm_crn = CASE WHEN hdm_receipt IS NULL THEN NULL ELSE hdm_crn END WHERE id = :id`,
+              { id: p.id, receipt }
+            );
+          } else {
+            run(
+              `UPDATE charges SET hdm_receipt = NULL, hdm_crn = NULL, hdm_fiscal = NULL, hdm_at = NULL,
+                      hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL WHERE id = :id`,
+              { id: p.id }
+            );
+          }
+          log(ctx, 'charge.hdm', `№ ${receipt || '—'}`, c.student_id, { ...chargeMeta(p.id), receipt, before: { receipt: c.hdm_receipt || null }, manual: true });
+        }
+      }
       log(ctx, 'charge.updated', `${studentName(c.student_id)} — ${amount}`, c.student_id, { ...chargeMeta(p.id), before: { amount: c.amount, method: c.method, paidAt: c.paid_at, period: c.period } });
       return true;
     },
