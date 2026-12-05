@@ -20,8 +20,6 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-01 | P1 | VPS: encrypted client backups, tied to licences | large |
 | BL-11 | P1 | Report the database size without the WAL file | small |
 | BL-12 | P1 | CortixSoft credit inside the app | small |
-| BL-16 | P1 | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
-| BL-18 | P2 | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
 | BL-19 | P2 (with BL-18) | Telegram mark on the student + «Գրել ծնողին» via the parents' bot | small |
 | BL-03 | P2 | Updates from our own server, then make the GitHub repo private | small–medium |
 | BL-06 | P2 | Password recovery | small–medium |
@@ -35,12 +33,14 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
 | BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
 | BL-02 | Done | Background reporting of logs and app errors to our server | medium |
+| BL-16 | Done | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
+| BL-18 | Done | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
 
 ---
 
 ## BL-19 · Telegram mark on the student + «Գրել ծնողին» via the parents' bot
 
-**Priority:** P2 (build together with BL-18, needs it) · **Added:** 2026-12-05 · **Status:** idea · **Size:** small (~2–3 days on top of BL-18)
+**Priority:** P2 (BL-18 is done, so this can start) · **Added:** 2026-12-05 · **Status:** idea · **Size:** small (~2–3 days on top of BL-18)
 
 ### What the owner wants
 1. When a student's parent is linked to the parents' Telegram bot (BL-18), the student page shows a
@@ -76,7 +76,7 @@ list («Հիշեցնել բոլորին») and after a payment («Ուղարկե
 
 ## BL-18 · Telegram bot for parents: see the child's debt (and more)
 
-**Priority:** P2 · **Added:** 2026-12-05 · **Status:** idea · **Size:** first version small–medium (~1 week), full medium (~2–3 weeks)
+**Priority:** Done · **Added:** 2026-12-05 · **Status:** DONE (owner, 2026-12-05) — merged into main (PR #10, then typed-phone changes with full-name confirmation in PR #11); the notes below are the original plan, the code is the reference · **Size:** first version small–medium (~1 week), full medium (~2–3 weeks)
 
 ### What the owner wants
 A parent opens the club's Telegram bot, enters the child's contract number and sees what is owed.
@@ -242,7 +242,7 @@ Slow and easy to get wrong; only if BL-17 is not released in time.
 
 ## BL-16 · Side menu in blocks: «Կառավարում» and «Կարգավորումներ»
 
-**Priority:** P1 · **Added:** 2026-12-05 · **Status:** idea (owner's sketch) · **Size:** small (~1–2 days incl. QA)
+**Priority:** Done · **Added:** 2026-12-05 · **Status:** DONE (owner, 2026-12-05) — merged into main (PR #11, branch `bl-16-rest`) · **Size:** small (~1–2 days incl. QA)
 
 ### Why
 Make the app **look richer / more expensive**: more visible menu items and a clear, grouped menu, so a
