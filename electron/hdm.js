@@ -187,7 +187,8 @@ async function call(conn, op, key, body, waitMs = 30000) {
 // (power-safe), so a clock moved back, or a restart, never makes them go down. When the device still answers 104
 // (another computer's clock a little ahead), the session is tried again with a slightly higher number, but never
 // more than SEQ_MAX_AHEAD past this computer's clock — so computers with different clocks can't ratchet the device's
-// number ahead and block the other programs in turn. Numbers tried and refused are not kept.
+// number ahead and block the other programs in turn (in practice the steps stop about 6 minutes ahead).
+// Numbers tried and refused are not kept.
 const SEQ_EPOCH = 0;
 const SEQ_BUMPS = [1e3, 10e3, 60e3, 5 * 60e3, 15 * 60e3]; // ms ahead of the clock
 const SEQ_MAX_AHEAD = 15 * 60e3;
@@ -229,19 +230,26 @@ function check(s) {
 // connect → login → fn(session) → logout → close. A request refused for its sequence number (code 104) was not
 // carried out; when it was the session's FIRST request nothing else ran either, so the whole session is tried
 // again with a higher number. (A 104 on a later request is not retried: the earlier one already ran.)
+let sessionsRunning = 0;
 async function session(s, fn) {
   const before = lastSeq;
-  for (let i = 0; ; i++) {
-    try {
-      return await sessionOnce(s, fn);
-    } catch (err) {
-      if (err.deviceCode !== 104 || !err.firstRequest) throw err;
-      if (i >= SEQ_BUMPS.length || bumpSeq(SEQ_BUMPS[i]) == null) {
-        // None of the higher numbers was accepted: don't keep them, so trying again doesn't climb further.
-        if (lastSeq > before) useSeq(Math.max(before, clockSeq()));
-        throw new HdmError('HDM_SEQ', err.detail);
+  sessionsRunning++;
+  try {
+    for (let i = 0; ; i++) {
+      try {
+        return await sessionOnce(s, fn);
+      } catch (err) {
+        if (err.deviceCode !== 104 || !err.firstRequest) throw err;
+        if (i >= SEQ_BUMPS.length || bumpSeq(SEQ_BUMPS[i]) == null) {
+          // None of the higher numbers was accepted: don't keep them, so trying again doesn't climb further.
+          // Not while another session runs: it may have used a higher number that the device accepted.
+          if (sessionsRunning === 1 && lastSeq > before) useSeq(Math.max(before, clockSeq()));
+          throw new HdmError('HDM_SEQ', err.detail);
+        }
       }
     }
+  } finally {
+    sessionsRunning--;
   }
 }
 async function sessionOnce(s, fn) {

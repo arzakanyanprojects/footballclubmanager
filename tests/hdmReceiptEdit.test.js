@@ -9,7 +9,22 @@ function paidCharge(service, studentId) {
 }
 const reload = (service, c) => ok(service.call('charges.list', { studentId: c.student_id })).find((x) => x.id === c.id);
 
-test('a receipt number typed on a paid payment is saved (with its date), and shows in the history', () => {
+test('a receipt printed by FC Manager (register / fiscal number) can\'t be changed or emptied here', () => {
+  const { service } = makeService();
+  const { studentId } = seed(service);
+  let c = paidCharge(service, studentId);
+  ok(service.call('charges.setReceipt', { ids: [c.id], receipt: '1211', crn: '52469372', fiscal: '777', line: { code: '1.7.6', name: 'x', unit: 'ամիս' } }));
+  c = reload(service, c);
+  assert.equal(service.call('charges.update', { id: c.id, version: c.version, amount: c.amount, hdmReceipt: '1215' }).error, 'HDM_RECEIPT_PRINTED');
+  assert.equal(service.call('charges.update', { id: c.id, version: c.version, amount: c.amount, hdmReceipt: '' }).error, 'HDM_RECEIPT_PRINTED');
+  const after = reload(service, c);
+  assert.equal(after.hdm_receipt, '1211');
+  assert.equal(after.hdm_crn, '52469372');
+  // Saving other fields (the same number sent back) still works.
+  ok(service.call('charges.update', { id: c.id, version: c.version, amount: c.amount, note: 'n', hdmReceipt: '1211' }));
+});
+
+test('a receipt number typed on a paid payment is saved (on the payment\'s day), and shows in the history', () => {
   const { service } = makeService();
   const { studentId } = seed(service);
   const c = paidCharge(service, studentId);
@@ -17,7 +32,7 @@ test('a receipt number typed on a paid payment is saved (with its date), and sho
   ok(service.call('charges.update', { id: c.id, version: c.version, amount: c.amount, hdmReceipt: ' 00012345 ' }));
   const after = reload(service, c);
   assert.equal(after.hdm_receipt, '00012345');
-  assert.ok(after.hdm_at);
+  assert.equal(after.hdm_at ?? null, null); // reports use the payment's day
   assert.equal(after.amount, 30000);
 });
 

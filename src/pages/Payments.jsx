@@ -1071,7 +1071,8 @@ function EditChargeModal({ charge, onClose, onPrint }) {
                 {t('hdm.printNow')}
               </Button>
             )}
-            {charge.status === 'paid' && hdm.device && charge.hdm_receipt && auth.can('payments.hdmReturn') && (
+            {/* Only a receipt with its register number (printed here): a typed one (ՀԾ) is returned from ՀԾ. */}
+            {charge.status === 'paid' && hdm.device && charge.hdm_receipt && (charge.hdm_crn || charge.hdm_fiscal || charge.hdm_code) && auth.can('payments.hdmReturn') && (
               <Button
                 icon={Undo2}
                 onClick={async () => {
@@ -1160,7 +1161,8 @@ function EditChargeModal({ charge, onClose, onPrint }) {
           )}
           {charge.status === 'paid' && (
             <Field label={t('payments.hdmReceipt')} hint={t('payments.hdmReceiptHint')} className="span-2">
-              <input className="input" inputMode="numeric" maxLength={30} value={f.hdmReceipt} disabled={!canReceipt} onChange={set('hdmReceipt')} />
+              {/* A receipt printed by this program can't be changed here: it is undone by a return. */}
+              <input className="input" inputMode="numeric" maxLength={30} value={f.hdmReceipt} disabled={!canReceipt || !!(charge.hdm_crn || charge.hdm_fiscal || charge.hdm_code)} onChange={set('hdmReceipt')} />
             </Field>
           )}
           {(auth.can('payments.waive') || f.absence) && (
