@@ -890,7 +890,11 @@ function registerIpc() {
   handle('notify:parentBotStatus', () => (parentBotPoller ? parentBotPoller.status() : { state: 'off' }));
   handle('notify:parentBotCheck', async () => {
     const r = await attempt(() => checkParentBot(fetch, notifyCfg().parentBot?.token));
-    return r.ok ? r.result : { ok: false, error: r.detail };
+    if (!r.ok) return { ok: false, error: r.detail };
+    // The token works again (fixed, or the other reader is gone): start the reader that gave up.
+    const st = parentBotPoller?.status().state;
+    if (r.result.ok && (st === 'conflict' || st === 'badToken')) restartParentBot();
+    return r.result;
   });
   handle('notify:findChats', () => attempt(() => notify.findChats(notifyCfg())));
   handle('notify:run', (_e, kind) =>

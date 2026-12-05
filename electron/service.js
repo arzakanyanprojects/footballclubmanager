@@ -1765,6 +1765,14 @@ function createService(db, { onWrite, getNotify } = {}) {
         { limit: Math.min(int(limit, 50), 500) }
       ),
 
+    // Parents' Telegram bot: chats linked to students, and unlinking one.
+    'parentBot.links': () => parentBot.links(),
+    'parentBot.unlink': ({ chatId }, ctx) => {
+      const who = parentBot.unlink(chatId);
+      if (who) log(ctx, 'parentBot.unlink', `${who.first_name} ${who.last_name}`, who.student_id);
+      return true;
+    },
+
     // A WhatsApp / Viber message opened for a parent (sent by a person from their own app): kept in history.
     'notify.messenger': ({ studentId, channel, kind }, ctx) => {
       if (!one('SELECT id FROM students WHERE id = :id', { id: studentId })) throw new AppError('NOT_FOUND');
@@ -3131,7 +3139,7 @@ function createService(db, { onWrite, getNotify } = {}) {
     return [...dates].sort();
   }
 
-  const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs)$/;
+  const READ_ONLY = /\.(get|list|summary|sheet|month|preview|document|status|export|history|runs|links)$/;
   Object.assign(methods, auth.methods);
   // «Ավտոմատացումներ» (electron/automations.js).
   const automations = createAutomations(

@@ -292,7 +292,23 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     }
   }
 
-  return { handle, studentsOf, debtText, lastPaymentText, queueReminders, lastUpdateId, langOf, skipUpdate };
+  // Linked chats for the settings screen (staff see the full name).
+  const links = () =>
+    all(
+      `SELECT c.chat_id, c.student_id, s.first_name, s.last_name, c.linked_by, c.phone, c.created_at
+       FROM parent_chats c JOIN students s ON s.id = c.student_id ORDER BY c.created_at DESC, c.chat_id`
+    );
+
+  // Staff unlink: the chat is a stranger again and its dialogue state starts over. Returns the student, or null.
+  function unlink(chatId) {
+    const id = String(chatId);
+    const row = one('SELECT c.student_id, s.first_name, s.last_name FROM parent_chats c JOIN students s ON s.id = c.student_id WHERE c.chat_id = :id', { id });
+    run('DELETE FROM parent_chats WHERE chat_id = :id', { id });
+    run('UPDATE parent_bot_state SET awaiting = NULL, candidates = NULL, wrong = 0 WHERE chat_id = :id', { id });
+    return row || null;
+  }
+
+  return { handle, links, unlink, studentsOf, debtText, lastPaymentText, queueReminders, lastUpdateId, langOf, skipUpdate };
 }
 
 module.exports = { createParentBot };
