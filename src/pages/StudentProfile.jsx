@@ -312,6 +312,27 @@ export default function StudentProfile({ id, nav }) {
               </Button>
             </div>
           )}
+          {/* «Անհատական» student: only what its edit form has (Individual.jsx StudentFields), not the full student card. */}
+          {ind ? (
+            <FormSection icon={UserRound} title={t('form.student')}>
+              <div className="grid-2">
+                <Ro label={t('students.firstName')} value={s.first_name} />
+                <Ro label={t('students.lastName')} value={s.last_name} />
+                <Ro label={t('individual.parentFirstName')} value={s.parent_first_name} />
+                <Ro label={t('individual.phone')} value={s.parent_phone} />
+                <Ro label={t('individual.birthYear')} value={s.birth_year || s.birth_date?.slice(0, 4)} />
+                <Ro label={t('individual.group')} value={t('individual.groupTag')} />
+                <Ro label={t('individual.coach')} value={s.coach} />
+                <Ro
+                  label={t('individual.service')}
+                  value={s.service && (seesPayments && s.monthly_fee != null ? `${s.service} — ${money(s.monthly_fee, currency)}` : s.service)}
+                />
+                <Ro label={t('individual.startMonth')} value={fmtDate(s.join_date)} />
+                <Ro label={t('individual.status')} value={t(s.status === 'inactive' ? 'individual.inactive' : 'individual.active')} />
+              </div>
+            </FormSection>
+          ) : (
+          <>
           <FormSection icon={UserRound} title={t('form.student')}>
             <div className="grid-3">
               <Ro label={t('students.firstName')} value={s.first_name} />
@@ -360,6 +381,8 @@ export default function StudentProfile({ id, nav }) {
               {s.status === 'inactive' && s.unilateral === 1 && <Ro label={t('terminate.unilateral')} value={t('common.yes')} />}
             </div>
           </FormSection>
+          </>
+          )}
           <div className="small muted">
             {t('students.createdAt')}: {fmtDateTime(s.created_at)}
           </div>
