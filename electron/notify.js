@@ -1,6 +1,7 @@
 // Sends queued email / Telegram messages and runs the scheduled ones (daily and monthly summaries,
 // automatic payment reminders). Runs on the host PC only; settings are per host (config.notify).
 const nodemailer = require('nodemailer');
+const { clip } = require('./parentBotText');
 
 const DEFAULTS = {
   email: { enabled: false, host: '', port: 465, secure: true, user: '', password: '', fromName: '' },
@@ -13,7 +14,7 @@ const DEFAULTS = {
   summaryEmails: '',
   parentBot: { enabled: false, token: '', howToPay: '', reminder16: false }, // the parents' Telegram bot
   templates: {},
-  state: {}, // what the scheduler already did: { daily: '2026-11-15', monthly: '2026-10', reminders: '2026-11', parentReminderFrom: '2026-12' }
+  state: {}, // what the scheduler already did: { daily: '2026-11-15', monthly: '2026-10', reminders: '2026-11', parentReminderFrom: '2026-12', parentReminded: '2026-12' }
 };
 
 const MAX_ATTEMPTS = 5;
@@ -77,7 +78,7 @@ const sendParentTelegram = (cfg, { chatId, text, reply_markup }) => {
   if (!p.enabled || !p.token) throw new Error('Parents bot is not set up');
   return telegramCall(p.token, 'sendMessage', {
     chat_id: chatId,
-    text,
+    text: clip(text),
     disable_web_page_preview: true,
     ...(reply_markup ? { reply_markup } : {}),
   });
@@ -106,7 +107,7 @@ async function findChats(cfg) {
  * getService(): the host's service (null while it restarts).
  * getAttachment(message): the file an email carries (a report an automation sends) → { filename, content }.
  */
-function startWorker({ getConfig, saveState, getService, getAttachment }) {
+function startWorker({ getConfig, saveState, getService, getAttachment, onChanged }) {
   let busy = false;
 
   async function sendPending() {
@@ -117,12 +118,24 @@ function startWorker({ getConfig, saveState, getService, getAttachment }) {
       const cfg = getConfig();
       for (const m of service.outbox.pending()) {
         try {
+          // A parent's reminder gets exactly one try: it is marked failed BEFORE the send, so a power cut in
+          // the middle can never turn into a second message. Staff can resend it with «retry».
+          if (m.channel === 'telegram-parent') {
+            service.outbox.failed(m.id, 'interrupted', true);
+            try {
+              await sendParentTelegram(cfg, { chatId: m.recipient, text: m.body });
+            } catch (err) {
+              service.outbox.failed(m.id, err.message, true);
+              continue;
+            }
+            service.outbox.sent(m.id);
+            continue;
+          }
           if (m.channel === 'email') {
             // A report is made now, so it has the data as of sending.
             const attachments = m.attachment && getAttachment ? [await getAttachment(m)] : [];
             await sendEmail(cfg, { to: m.recipient, subject: m.subject, text: m.body, attachments });
           }
-          else if (m.channel === 'telegram-parent') await sendParentTelegram(cfg, { chatId: m.recipient, text: m.body });
           else await sendTelegram(cfg, { chatId: m.recipient, text: m.body });
           service.outbox.sent(m.id);
         } catch (err) {
@@ -148,7 +161,17 @@ function startWorker({ getConfig, saveState, getService, getAttachment }) {
     try {
       // Own try/catch: a failing reminder must not stop the automations above or the sending below.
       const cfg = getConfig();
-      if (cfg.parentBot?.enabled && cfg.parentBot?.reminder16) service.parentBot.queueReminders(new Date(), cfg.state?.parentReminderFrom);
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      // «Already reminded this month» lives in the config too: a restored older backup has no outbox rows
+      // for it, and without this the parents would get the same reminder a second time.
+      if (cfg.parentBot?.enabled && cfg.parentBot?.reminder16 && cfg.state?.parentReminded !== month) {
+        const queued = service.parentBot.queueReminders(now, cfg.state?.parentReminderFrom);
+        if (queued > 0) {
+          saveState({ parentReminded: month });
+          onChanged?.(); // new outbox rows: backups and copies must see them
+        }
+      }
     } catch (err) {
       console.error('[notify] parent reminders failed:', err.message);
     }

@@ -46,8 +46,10 @@ test('parent rows fail when the parents bot is off', async () => {
   const { urls, calls } = await runWorker(cfgWith({ enabled: false, token: 'PARENT_TOKEN' }));
   assert.strictEqual(urls.length, 0);
   assert.strictEqual(calls.sent.length, 0);
-  assert.strictEqual(calls.failed.length, 1);
-  assert.match(calls.failed[0][1], /Parents bot is not set up/);
+  // The row is marked before the send (one try only), then again with the real reason.
+  assert.deepStrictEqual(calls.failed[0], [7, 'interrupted', true]);
+  assert.match(calls.failed[1][1], /Parents bot is not set up/);
+  assert.strictEqual(calls.failed[1][2], true);
 });
 
 test('reminderFrom: this month before the 16th 12:00, else next', () => {
