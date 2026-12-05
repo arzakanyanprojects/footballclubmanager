@@ -54,9 +54,11 @@ A parent opens the club's Telegram bot, enters the child's contract number and s
 Contract numbers follow a pattern (`26-08-` + the next number), so anyone could try 1, 2, 3… and see other
 children's debts and names. **Proposal: verify the parent by phone number.** Telegram's "Share my phone
 number" button gives the bot the phone number of that Telegram account (Telegram confirms it; the parent cannot
-type someone else's). The bot links the chat to every child whose `parent_phone` matches.
-- Option: contract number **plus** the shared phone must match the same child (stricter).
-- If the phone does not match: "Please contact the club" (no hint whether the contract exists).
+type someone else's).
+- **Decided (owner, 2026-12-05): contract number + phone.** The parent types the child's contract number
+  and presses "Share my phone number"; the chat is linked only when **both match the same child**
+  (`contract_no` and `parent_phone`, phone compared in one format: +374 / 0…, spaces ignored).
+- If they do not match: "Please contact the club" (no hint whether the contract exists or which part was wrong).
 - Rate limit + lock after a few wrong tries; the parent can unlink ("Stop"); staff can unlink a chat.
 - Show only what the parent needs: the child's first name, the months owed and the total; no other data.
 
@@ -92,7 +94,7 @@ When a payment for a linked child is saved in FC Manager, the bot sends the pare
 plus what is still owed, if anything.
 - Sent through the app's existing outbox queue (like emails today): saved together with the payment, so a
   power cut or no internet only delays it, never loses it and never sends it twice.
-- A payment that is edited or cancelled → a short correction message ("Payment of 05.12 was corrected: …").
+- No message when a payment is later edited or cancelled (owner, 2026-12-05).
 - Only for payments saved after the parent linked the chat; a per-club switch to turn these messages off.
 
 ### Later
@@ -123,7 +125,6 @@ plus what is still owed, if anything.
 - New strings hy + en; tests for phone matching (+374 / 0… formats), rate limits, unlinking.
 
 ### Open questions for the owner
-- Phone check (recommended) or contract number + phone?
 - Reminders by Telegram in the first version too, or later?
 
 ---
