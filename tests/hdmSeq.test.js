@@ -1,0 +1,109 @@
+// ՀԴՄ code 104: the device refuses a request whose `seq` is not above the last one it accepted (e.g. another
+// computer's clock is ahead). The app saves its highest number and, on 104, tries again with a higher one.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const net = require('net');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const hdm = require('../electron/hdm');
+
+const { passwordKey, encrypt, decrypt } = hdm._protocol;
+const SESSION_KEY = Buffer.alloc(24, 7);
+
+// A fake ՀԴՄ that remembers the highest seq it accepted (starting at `minSeq`) and answers 104 below it.
+function fakeDevice(minSeq) {
+  const dev = { last: minSeq, refused: 0, receipts: 0, seqs: [] };
+  const server = net.createServer((sock) => {
+    let buf = Buffer.alloc(0);
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 12) {
+        const op = buf[8];
+        const len = buf.readUInt16BE(10);
+        if (buf.length < 12 + len) return;
+        const payload = buf.subarray(12, 12 + len);
+        buf = buf.subarray(12 + len);
+        const answer = (code, body) => {
+          const data = body ? encrypt(op === 2 ? passwordKey('pw') : SESSION_KEY, body) : Buffer.alloc(0);
+          const h = Buffer.alloc(11);
+          h.writeUInt16BE(code, 5);
+          h.writeUInt16BE(data.length, 7);
+          sock.write(Buffer.concat([h, data]));
+        };
+        if (op === 2) {
+          answer(200, { key: SESSION_KEY.toString('base64') });
+          continue;
+        }
+        const body = decrypt(SESSION_KEY, payload);
+        if (!(body.seq > dev.last)) {
+          dev.refused++;
+          answer(104);
+          continue;
+        }
+        dev.last = body.seq;
+        dev.seqs.push(body.seq);
+        if (op === 4) {
+          dev.receipts++;
+          answer(200, { rseq: dev.receipts, crn: 1, fiscal: 2, total: 30000, time: Date.now() });
+        } else answer(200);
+      }
+    });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ dev, server, port: server.address().port })));
+}
+
+const settings = (port) => ({ ...hdm.DEFAULTS, enabled: true, mode: 'device', host: '127.0.0.1', port, hdmPassword: 'pw', cashier: '1', password: '1', dep: '1' });
+const receipt = { items: [{ amount: 30000 }], total: 30000, method: 'cash' };
+const nowSeq = () => Date.now() - hdm._seq.SEQ_EPOCH;
+
+test('a device whose last seq is 3 hours ahead: the receipt still prints, once', async () => {
+  hdm._seq.last = 0;
+  const { dev, server, port } = await fakeDevice(nowSeq() + 3 * 3600e3);
+  try {
+    const r = await hdm.printReceipt(settings(port), receipt);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(dev.receipts, 1);
+    assert.ok(dev.refused >= 1);
+    // The next receipt goes straight through: the number stays above the device's.
+    const before = dev.refused;
+    assert.equal((await hdm.printReceipt(settings(port), receipt)).ok, true);
+    assert.equal(dev.refused, before);
+  } finally {
+    server.close();
+  }
+});
+
+test('the highest seq is saved and read back after a restart, even with the clock behind', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hdmseq-'));
+  const file = path.join(dir, 'hdm-seq.json');
+  hdm._seq.last = 0;
+  hdm.setSeqFile(file);
+  const { dev, server, port } = await fakeDevice(0);
+  try {
+    assert.equal((await hdm.printReceipt(settings(port), receipt)).ok, true);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')).last;
+    assert.equal(saved, dev.last);
+    hdm._seq.last = 0; // a restart
+    hdm.setSeqFile(file);
+    assert.equal(hdm._seq.last, saved);
+  } finally {
+    server.close();
+    hdm.setSeqFile(path.join(dir, 'none.json'));
+    hdm._seq.last = 0;
+  }
+});
+
+test('a device far ahead (over a week): a clear HDM_SEQ error, nothing printed', async () => {
+  hdm._seq.last = 0;
+  const { dev, server, port } = await fakeDevice(nowSeq() + 30 * 24 * 3600e3);
+  try {
+    const r = await hdm.printReceipt(settings(port), receipt);
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'HDM_SEQ');
+    assert.equal(r.uncertain, false);
+    assert.equal(dev.receipts, 0);
+  } finally {
+    server.close();
+  }
+});

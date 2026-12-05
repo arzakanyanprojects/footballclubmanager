@@ -160,7 +160,11 @@ async function call(conn, op, key, body, waitMs = 30000) {
   const code = h.readUInt16BE(5);
   const len = h.readUInt16BE(7);
   const data = len ? await conn.read(len, 10000) : Buffer.alloc(0);
-  if (code !== 200) throw new HdmError(CODES[code] || 'HDM_DEVICE_ERROR', `ՀԴՄ code ${code}`);
+  if (code !== 200) {
+    const err = new HdmError(CODES[code] || 'HDM_DEVICE_ERROR', `ՀԴՄ code ${code}`);
+    err.deviceCode = code;
+    throw err;
+  }
   if (!data.length) return {};
   try {
     return decrypt(key, data);
@@ -169,17 +173,51 @@ async function call(conn, op, key, body, waitMs = 30000) {
   }
 }
 
-// Sequence numbers only need to grow; milliseconds since 2024 keep growing across sessions and restarts.
+// Sequence numbers: the device refuses (code 104) a `seq` not above the last one it accepted — from this computer
+// or another one using the same ՀԴՄ. They start from the clock (milliseconds since 2024), and the highest one used
+// is saved (power-safe), so a clock moved back, or a restart, never makes them go down. When the device still
+// answers 104 (another computer's clock is ahead), the session is tried again with a higher number.
+const SEQ_EPOCH = 1704067200000;
+const SEQ_BUMPS = [60e3, 10 * 60e3, 3600e3, 6 * 3600e3, 24 * 3600e3, 7 * 24 * 3600e3]; // ms ahead of the clock
 let lastSeq = 0;
-const nextSeq = () => (lastSeq = Math.max(lastSeq + 1, Date.now() - 1704067200000));
+let seqFile = null;
+function setSeqFile(file) {
+  seqFile = file;
+  const { data } = require('./safeFile').readJsonSafe(file);
+  if (data && Number.isSafeInteger(data.last) && data.last > lastSeq) lastSeq = data.last;
+}
+function useSeq(n) {
+  lastSeq = n;
+  // Saved before the request goes out: after a power cut the next number is still higher.
+  if (seqFile) {
+    try {
+      require('./safeFile').writeJsonSafe(seqFile, { last: n }, 0, { backup: false });
+    } catch {}
+  }
+  return n;
+}
+const nextSeq = () => useSeq(Math.max(lastSeq + 1, Date.now() - SEQ_EPOCH));
+const bumpSeq = (ms) => useSeq(Math.max(lastSeq, Date.now() - SEQ_EPOCH) + ms);
 
 function check(s) {
   if (!s.host || !s.port) throw new HdmError('HDM_NOT_CONFIGURED', 'address');
   if (!s.hdmPassword) throw new HdmError('HDM_NOT_CONFIGURED', 'password');
 }
 
-// connect → login → fn(session) → logout → close
+// connect → login → fn(session) → logout → close. A request refused for its sequence number (code 104) was not
+// carried out, so the whole session is tried again with a higher number.
 async function session(s, fn) {
+  for (let i = 0; ; i++) {
+    try {
+      return await sessionOnce(s, fn);
+    } catch (err) {
+      if (err.deviceCode !== 104) throw err;
+      if (i >= SEQ_BUMPS.length) throw new HdmError('HDM_SEQ', err.detail);
+      bumpSeq(SEQ_BUMPS[i]);
+    }
+  }
+}
+async function sessionOnce(s, fn) {
   check(s);
   if (!s.cashier || !s.password) throw new HdmError('HDM_NOT_CONFIGURED', 'operator');
   const conn = await connect(s.host, s.port);
@@ -412,4 +450,7 @@ module.exports = {
   partOf,
   partDiscounted,
   receiptItem,
-  lineFor, DEFAULTS, printReceipt, testConnection, action, _protocol: { passwordKey, encrypt, decrypt, MAGIC, VERSION } };
+  lineFor, DEFAULTS, printReceipt, testConnection, action, setSeqFile,
+  _protocol: { passwordKey, encrypt, decrypt, MAGIC, VERSION },
+  _seq: { get last() { return lastSeq; }, set last(v) { lastSeq = v; }, SEQ_EPOCH },
+};
