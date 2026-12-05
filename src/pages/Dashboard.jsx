@@ -8,14 +8,15 @@ import { Avatar, Button, Empty, Loading, Modal, Money, Segmented, useClub } from
 import { chargeLabel, MethodTag, PAYMENT_METHODS } from './Payments';
 import { ReportsModal } from '../components/Reports';
 
-export default function Dashboard({ nav }) {
+export default function Dashboard({ nav, route }) {
   const t = useT();
   const canIndividual = useCan('individual.view');
   const { currency } = useClub();
   const { data } = useRpc('dashboard.summary');
   const [exporting, setExporting] = useState(false);
   const [chartMode, setChartMode] = useState('paid'); // 'paid': by payment date · 'fees': by the month the fee is for
-  const [showToday, setShowToday] = useState(false);
+  // Back from a student opened in «Այսօրվա վաճառքներ»: the list opens again, on the same day and «mine» choice.
+  const [showToday, setShowToday] = useState(route?.sales || false);
   const canExcel = useCan('reports.view'); // «Հաշվետվություններ» (the reports to Excel)
   const canRemind = useCan('payments.remind'); // messages to the debtors' parents
   if (!data) return <Loading />;
@@ -26,7 +27,7 @@ export default function Dashboard({ nav }) {
 
   return (
     <div className="fill-page dash-page">
-      {showToday && <TodaySalesModal nav={nav} onClose={() => setShowToday(false)} />}
+      {showToday && <TodaySalesModal nav={nav} initial={showToday === true ? null : showToday} onClose={() => setShowToday(false)} />}
       <div className="page-head">
         <div>
           <h1>{t('nav.dashboard')}</h1>
@@ -172,7 +173,7 @@ export default function Dashboard({ nav }) {
             ) : (
               <div className="list">
                 {data.recentPayments.map((p) => (
-                  <div key={p.id} className="list-item click" onClick={() => nav('students', { id: p.student_id })}>
+                  <div key={p.id} className="list-item click" onClick={() => nav('students', { id: p.student_id, from: 'dashboard', back: { page: 'dashboard' } })}>
                     <Avatar first={p.first_name} last={p.last_name} seed={p.student_id} size={30} />
                     <div className="grow">
                       <div>
@@ -205,7 +206,7 @@ export default function Dashboard({ nav }) {
             ) : (
               <div className="list">
                 {data.debtors.map((d) => (
-                  <div key={d.id} className="list-item click" onClick={() => nav('students', { id: d.id })}>
+                  <div key={d.id} className="list-item click" onClick={() => nav('students', { id: d.id, from: 'dashboard', back: { page: 'dashboard' } })}>
                     <Avatar first={d.first_name} last={d.last_name} seed={d.id} size={30} />
                     <div className="grow">
                       <div>
@@ -388,12 +389,12 @@ function DebtorsMessageButton() {
 // «Այսօրվա վաճառքներ» opened: today's payments in the order they were taken, numbered, with the exact time.
 // When users sign in, first only the ones this user took («Իմ վճարումները»), or everyone's.
 // Any of the last 7 days can be picked instead of today, or all 7 together.
-function TodaySalesModal({ nav, onClose }) {
+function TodaySalesModal({ nav, initial, onClose }) {
   const t = useT();
   const { currency } = useClub();
-  const [mine, setMine] = useState(true);
+  const [mine, setMine] = useState(initial ? initial.mine : true);
   const today = todayIso();
-  const [day, setDay] = useState(today); // a date, or 'week'
+  const [day, setDay] = useState(initial?.day || today); // a date, or 'week'
   const canAll = useCan('reports.salesAll'); // everyone's sales, not only one's own
   const { data } = useRpc('dashboard.today.list', { mine, date: day });
   const lastDays = Array.from({ length: 7 }, (_, i) => addDays(today, -i)); // today first
@@ -415,7 +416,8 @@ function TodaySalesModal({ nav, onClose }) {
   const showWho = data && !data.mine;
   const open = (r) => {
     onClose();
-    nav('students', { id: r.student_id });
+    // «Back» on the profile returns here, to this list (not to the students list).
+    nav('students', { id: r.student_id, from: 'dashboard', back: { page: 'dashboard', params: { sales: { day, mine } } } });
   };
   return (
     <Modal

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Monitor, Network, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Info, ToggleRight } from 'lucide-react';
+import { FileDigit, Trash2, Monitor, Network, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Info, ToggleRight, Tags } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { FeaturesSettings } from '../components/Features';
 import { AboutSettings } from '../components/About';
@@ -54,6 +54,9 @@ export default function Settings({ route, nav, appState, setAppState }) {
     (!auth.required || auth.user?.is_admin) && { id: 'users', label: t('users.tab'), icon: UserCog },
     (!auth.required || auth.user?.is_admin) && { id: 'features', label: t('features.tab'), icon: ToggleRight },
     { id: 'about', label: t('about.tab'), icon: Info },
+    // «Գնացուցակ»: the «Ուսումնամարզական» / «Առաջնություն» prices and the individual lessons' prices
+    // (seen with the Individual menu, changed with the «Ակումբի տվյալներ» tick, as when they were on the Club page).
+    auth.canAny('payments.view', 'settings.club', 'individual.view') && { id: 'prices', label: t('prices.tab'), icon: Tags },
   ].filter(Boolean);
   const [picked, setTab] = useState(route.tab || tabs[0].id);
   const tab = tabs.some((x) => x.id === picked) ? picked : tabs[0].id;
@@ -76,6 +79,12 @@ export default function Settings({ route, nav, appState, setAppState }) {
         {tab === 'notify' && <NotifySettings />}
         {tab === 'features' && <FeaturesSettings />}
         {tab === 'about' &&<AboutSettings appState={appState} />}
+        {tab === 'prices' && (
+          <>
+            {auth.canAny('payments.view', 'settings.club') && <GroupPrices />}
+            {auth.can('individual.view') && <IndividualPrices />}
+          </>
+        )}
       </div>
     </>
   );
@@ -173,7 +182,6 @@ function ClubSettings() {
       </div>
     </div>
     <ContractNumbering />
-    <IndividualPrices />
     </>
   );
 }
@@ -249,6 +257,69 @@ function ContractNumbering() {
 }
 
 // «Անհատական պարապմունքների գներ»: the monthly package price of each individual service (menu «Անհատական»).
+// «Ուսումնամարզական» and «Առաջնություն» in «Գնացուցակ»: two prices kept in the settings, not linked to anything yet
+// (group fees are still set in each group's form). Changed with the «Ակումբի տվյալներ» tick.
+const GROUP_PRICES = [
+  ['training', 'price_training'],
+  ['championship', 'price_championship'],
+];
+function GroupPrices() {
+  const t = useT();
+  const act = useAction();
+  const canEdit = useAuth().can('settings.club');
+  const { data, reload } = useRpc('settings.get');
+  const [f, setF] = useState(null);
+  useEffect(() => {
+    if (data && !f) setF(Object.fromEntries(GROUP_PRICES.map(([, key]) => [key, String(data[key] ?? '')])));
+  }, [data]);
+  if (!f) return null;
+  const dirty = GROUP_PRICES.some(([, key]) => String(data[key] ?? '') !== f[key]);
+  const valid = GROUP_PRICES.every(([, key]) => /^\d*$/.test(f[key]));
+  return (
+    <div className="card settings-section">
+      <div className="card-head">
+        <Tags size={17} />
+        <h3>{t('prices.groupsTitle')}</h3>
+      </div>
+      <div className="card-pad">
+        <div className="small muted">{t('prices.groupsText')}</div>
+        <div className="grid-2">
+          {GROUP_PRICES.map(([kind, key]) => (
+            <Field key={key} label={t(`prices.${kind}`)}>
+              <input
+                className="input num"
+                type="number"
+                min="0"
+                step="500"
+                value={f[key]}
+                disabled={!canEdit}
+                onChange={(e) => setF({ ...f, [key]: e.target.value.replace(/\D/g, '') })}
+              />
+            </Field>
+          ))}
+        </div>
+        {canEdit && (
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <Button
+              variant="primary"
+              icon={Save}
+              disabled={!dirty || !valid}
+              onClick={async () => {
+                if (await act(() => rpc('settings.update', f), t('common.saved'))) {
+                  setF(null);
+                  reload();
+                }
+              }}
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function IndividualPrices() {
   const t = useT();
   const act = useAction();

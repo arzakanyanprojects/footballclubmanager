@@ -600,6 +600,39 @@ const MIGRATIONS = [
      wrong INTEGER NOT NULL DEFAULT 0,
      locked_until TEXT
    );`,
+  // v46: a parent may type the phone number (linked_by 'typed') and confirm the child (awaiting 'confirm'). SQLite cannot
+  // widen a CHECK in place, so both tables are rebuilt with their rows; the old index goes with the old table.
+  (db) => {
+    db.exec(`
+      DROP TABLE IF EXISTS parent_chats_new;
+      CREATE TABLE parent_chats_new (
+        chat_id TEXT PRIMARY KEY,
+        student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        linked_by TEXT NOT NULL CHECK (linked_by IN ('phone', 'typed', 'contract')),
+        phone TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      );
+      INSERT INTO parent_chats_new (chat_id, student_id, linked_by, phone, created_at)
+        SELECT chat_id, student_id, linked_by, phone, created_at FROM parent_chats WHERE student_id IN (SELECT id FROM students);
+      DROP TABLE parent_chats;
+      ALTER TABLE parent_chats_new RENAME TO parent_chats;
+      CREATE INDEX IF NOT EXISTS idx_parent_chats_student ON parent_chats(student_id);
+      DROP TABLE IF EXISTS parent_bot_state_new;
+      CREATE TABLE parent_bot_state_new (
+        chat_id TEXT PRIMARY KEY,
+        lang TEXT NOT NULL DEFAULT 'hy',
+        awaiting TEXT CHECK (awaiting IS NULL OR awaiting IN ('contract', 'pick', 'confirm')),
+        candidates TEXT,
+        wrong INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        tries_since TEXT
+      );
+      INSERT INTO parent_bot_state_new (chat_id, lang, awaiting, candidates, wrong, locked_until)
+        SELECT chat_id, lang, awaiting, candidates, wrong, locked_until FROM parent_bot_state;
+      DROP TABLE parent_bot_state;
+      ALTER TABLE parent_bot_state_new RENAME TO parent_bot_state;
+    `);
+  },
 ];
 
 // «PRAGMA integrity_check»: 'ok', or the first problems found (after a power cut / crash).

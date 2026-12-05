@@ -30,7 +30,7 @@ function DiscountBurst({ size = 24 }) {
   );
 }
 
-export default function StudentProfile({ id, nav }) {
+export default function StudentProfile({ id, nav, route }) {
   const studentForm = useStudentForm();
   const auth = useAuth();
   const can = auth.can;
@@ -82,8 +82,9 @@ export default function StudentProfile({ id, nav }) {
   return (
     <>
       <div className="page-head">
-        <Button variant="ghost" icon={ArrowLeft} onClick={() => nav(home)}>
-          {t(ind ? 'nav.individual' : 'nav.students')}
+        {/* Opened from another page (e.g. «Այսօրվա վաճառքներ» on Reports): back goes there, not to the list. */}
+        <Button variant="ghost" icon={ArrowLeft} onClick={() => (route?.back ? nav(route.back.page, route.back.params) : nav(home))}>
+          {t(route?.back ? `nav.${route.back.page}` : ind ? 'nav.individual' : 'nav.students')}
         </Button>
         <div className="spacer" />
         {can(ind ? 'individual.delete' : 'students.delete') && (

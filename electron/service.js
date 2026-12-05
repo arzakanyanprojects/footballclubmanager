@@ -314,7 +314,8 @@ function createService(db, { onWrite, getNotify } = {}) {
   const SETTING_KEYS = ['club_name', 'club_address', 'club_phone', 'director_name', 'currency', 'due_day', 'billing_start', 'club_logo', 'holidays',
     'contract_prefix', 'contract_next', // the next new student's contract number: prefix + number
     'msg_reminder', 'msg_receipt', 'msg_free', 'msg_termination', // msg_*: WhatsApp / Viber message texts
-    'individual_prices']; // «Անհատական» package prices: { service: price }
+    'individual_prices', // «Անհատական» package prices: { service: price }
+    'price_training', 'price_championship']; // «Գնացուցակ»: «Ուսումնամարզական» / «Առաջնություն» prices (not used for billing yet)
 
   // A «Դիմում» period on a payment: both dates, the end not before the start; otherwise none.
   function absenceRange(from, to) {
