@@ -60,6 +60,20 @@ type someone else's). The bot links the chat to every child whose `parent_phone`
 - Rate limit + lock after a few wrong tries; the parent can unlink ("Stop"); staff can unlink a chat.
 - Show only what the parent needs: the child's first name, the months owed and the total; no other data.
 
+### A linked chat sticks to its child (owner, 2026-12-05)
+Once a Telegram chat is linked to a student, it is **locked to that student**:
+- The chat shows only that student **and the student's «Փոխկապակցված անձ»** (related students, e.g.
+  siblings — the existing links in the student's «Փոխկապակցված» tab, `student_links`; everyone connected
+  through links counts, as `relatedOf` does today).
+- Entering another contract number / phone in the same chat does **not** add or switch to another child; the
+  bot answers "This chat is already linked. Contact the club to change it."
+- Re-linking only by the club: staff unlink the chat in the app (or the parent presses "Stop" and links
+  again — still only to a child whose data matches, and the new link replaces the old one, never adds).
+- A new sibling appears in the chat automatically once staff link the two students in FC Manager; when a link is
+  removed, that student disappears from the chat.
+- Stored per chat: the Telegram chat id + the one student it was linked to (atomic save), never a list
+  the parent can grow.
+
 ### Ideas (first version → later)
 First version:
 1. **Debt:** total owed, by month (e.g. «Դեկտեմբեր — 30 000», «Հունվար — 12 500 (½ ամիս)»), due date,
