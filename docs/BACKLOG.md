@@ -8,9 +8,41 @@ not "clubs" (panel, alerts and these notes).
 
 ---
 
-## Side menu in blocks: «Կառավարում» and «Կարգավորումներ»
+## By priority
 
-**Added:** 2026-12-05 · **Status:** idea (owner's sketch) · **Size:** small (~1–2 days incl. QA)
+Every item has a fixed ID (`BL-nn`): the next new item gets the next number; IDs are never reused or
+renumbered. Priorities: **P1** = next, **P2** = after that, **P3** = later / when needed, **Done**.
+Priorities set 2026-12-05 (proposed by Claude, owner may change them).
+
+| ID | Priority | Item | Size |
+|---|---|---|---|
+| BL-01 | P1 | VPS: encrypted client backups, tied to licences | large |
+| BL-11 | P1 | Report the database size without the WAL file | small |
+| BL-12 | P1 | CortixSoft credit inside the app | small |
+| BL-16 | P1 | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
+| BL-03 | P2 | Updates from our own server, then make the GitHub repo private | small–medium |
+| BL-06 | P2 | Password recovery | small–medium |
+| BL-07 | P2 | Admin platform on our server: see all clients at a glance | medium |
+| BL-08 | P2 | Licence payments (clients paying us) | medium |
+| BL-15 | P2 (part A) · P3 (part B) | Web version of FC Manager (browser, no install) | A medium · B large |
+| BL-04 | P3 | A separate codebase per client (tenant) on our server | medium |
+| BL-05 | P3 | Demo version (7 days) | small–medium |
+| BL-09 | P3 | VPS as a stand-in main PC (failover) | large |
+| BL-10 | P3 | Remote access for client staff (VPN) | medium |
+| BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
+| BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
+| BL-02 | Done | Background reporting of logs and app errors to our server | medium |
+
+---
+
+## BL-16 · Side menu in blocks: «Կառավարում» and «Կարգավորումներ»
+
+**Priority:** P1 · **Added:** 2026-12-05 · **Status:** idea (owner's sketch) · **Size:** small (~1–2 days incl. QA)
+
+### Why
+Make the app **look richer / more expensive**: more visible menu items and a clear, grouped menu, so a
+client sees at a glance how much the product does (owner, 2026-12-05). The features themselves do
+not change.
 
 ### What we want
 Split the left side menu into two titled blocks (owner's sketch, 2026-12-05):
@@ -42,9 +74,9 @@ Split the left side menu into two titled blocks (owner's sketch, 2026-12-05):
 
 ---
 
-## Web version of FC Manager (browser, no install)
+## BL-15 · Web version of FC Manager (browser, no install)
 
-**Added:** 2026-12-05 · **Status:** idea · **Size:** part A medium (~2–3 weeks), part B large (~2–3 months)
+**Priority:** P2 (part A) · P3 (part B) · **Added:** 2026-12-05 · **Status:** idea · **Size:** part A medium (~2–3 weeks), part B large (~2–3 months)
 
 ### What we want
 Use FC Manager from a web browser, without installing the app, in two cases:
@@ -96,9 +128,9 @@ decision, only for clients **without HDM** who accept "no internet = no work".
 
 ---
 
-## Server control from the CortixSoft Telegram bot (maintenance buttons)
+## BL-14 · Server control from the CortixSoft Telegram bot (maintenance buttons)
 
-**Added:** 2026-12-04 · **Status:** idea · **Size:** medium
+**Priority:** P3 · **Added:** 2026-12-04 · **Status:** idea · **Size:** medium
 
 ### What we want
 Run the everyday server maintenance from the existing CortixSoft alert bot instead of opening
@@ -137,9 +169,9 @@ SSH: a menu with buttons that shows the state of the server and runs a few safe 
 
 ---
 
-## Put Cloudflare (free plan) in front of *.cortixsoft.com
+## BL-13 · Put Cloudflare (free plan) in front of *.cortixsoft.com
 
-**Added:** 2026-12-04 · **Status:** idea, to evaluate · **Size:** small (DNS move + TLS settings)
+**Priority:** P3 · **Added:** 2026-12-04 · **Status:** idea, to evaluate · **Size:** small (DNS move + TLS settings)
 
 ### What we want
 Move the DNS of `cortixsoft.com` to Cloudflare's free plan so the panel and the status-reporting
@@ -178,9 +210,9 @@ endpoint get free DDoS protection, free TLS, a hidden VPS IP and optional WAF ru
 
 ---
 
-## CortixSoft credit inside the app
+## BL-12 · CortixSoft credit inside the app
 
-**Added:** 2026-12-04 · **Status:** approved by the owner, not started · **Size:** small
+**Priority:** P1 · **Added:** 2026-12-04 · **Status:** approved by the owner, not started · **Size:** small
 
 ### What we want
 Show that FC Manager is made by CortixSoft (https://cortixsoft.com) in a few quiet places.
@@ -212,9 +244,9 @@ Show that FC Manager is made by CortixSoft (https://cortixsoft.com) in a few qui
 
 ---
 
-## Report the database size without the WAL file
+## BL-11 · Report the database size without the WAL file
 
-**Added:** 2026-12-04 · **Status:** idea · **Size:** small (bundle with the next app release)
+**Priority:** P1 · **Added:** 2026-12-04 · **Status:** idea · **Size:** small (bundle with the next app release)
 
 `electron/telemetry/status.js` reports `dbSizeBytes` as the database file **plus** its `-wal`
 file. After power cuts the WAL can stay large for hours and then vanish at the next clean start
@@ -224,9 +256,9 @@ so the "sudden drop is worth a call" hint in the panel stays meaningful.
 
 ---
 
-## Licence payments (clients paying us)
+## BL-08 · Licence payments (clients paying us)
 
-**Added:** 2026-12-01 · **Status:** partly done — the panel records payments and packages by hand
+**Priority:** P2 · **Added:** 2026-12-01 · **Status:** partly done — the panel records payments and packages by hand
 (panel v2, 2026-12-04); invoices and licence renewal still to do · **Size:** small
 
 ### What we want
@@ -263,9 +295,9 @@ platform, so a payment renews the licence.
 
 ---
 
-## Admin platform on our server: see all clients at a glance
+## BL-07 · Admin platform on our server: see all clients at a glance
 
-**Added:** 2026-12-01 · **Status:** first version live (2026-12-02, https://panel.cortixsoft.com: clients list, status, errors, Telegram alerts, working hours, login with 2FA); the rest below is still to do · **Size:** medium (grows with the other VPS items)
+**Priority:** P2 · **Added:** 2026-12-01 · **Status:** first version live (2026-12-02, https://panel.cortixsoft.com: clients list, status, errors, Telegram alerts, working hours, login with 2FA); the rest below is still to do · **Size:** medium (grows with the other VPS items)
 
 ### What we want
 A web page on our VPS (only for us, with login) showing what is happening at every client: their
@@ -376,9 +408,9 @@ Not wanted: HDM health per client.
 
 ---
 
-## Password recovery
+## BL-06 · Password recovery
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
+**Priority:** P2 · **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
 
 ### Today
 User passwords in the app are stored as scrypt hashes (`electron/auth.js`). An admin can set
@@ -408,9 +440,9 @@ there is no way back in without editing the database by hand.
 
 ---
 
-## Demo version (7 days)
+## BL-05 · Demo version (7 days)
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium (builds on the licence item)
+**Priority:** P3 · **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium (builds on the licence item)
 
 ### What we want
 A demo version a new client can install and use for **7 days**, so they can try FC Manager before
@@ -441,9 +473,9 @@ buying a licence.
 
 ---
 
-## A separate codebase per client (tenant) on our server
+## BL-04 · A separate codebase per client (tenant) on our server
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per client
+**Priority:** P3 · **Added:** 2026-12-01 · **Status:** idea · **Size:** medium to set up, ongoing cost per client
 
 ### What we want
 Each client gets **its own version of the code**, not one shared code for everyone. Clients in Armenia
@@ -483,9 +515,9 @@ big. Our server holds each client's code, builds its installer, and serves its u
 
 ---
 
-## Updates from our own server, then make the GitHub repo private
+## BL-03 · Updates from our own server, then make the GitHub repo private
 
-**Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
+**Priority:** P2 · **Added:** 2026-12-01 · **Status:** idea · **Size:** small–medium
 
 ### What we want
 The app downloads updates from our VPS instead of GitHub Releases, so the GitHub repository can
@@ -518,9 +550,9 @@ installs after a 3-minute warning. Releases are published with `gh release creat
 
 ---
 
-## Background reporting of logs and app errors to our server
+## BL-02 · Background reporting of logs and app errors to our server
 
-**Added:** 2026-12-01 · **Status:** DONE — released in FC Manager 1.10.0 (2026-12-02): queue, scrubber, sender, status every 5 min, Diagnostics card; shows in the panel and Telegram · **Size:** medium
+**Priority:** Done · **Added:** 2026-12-01 · **Status:** DONE — released in FC Manager 1.10.0 (2026-12-02): queue, scrubber, sender, status every 5 min, Diagnostics card; shows in the panel and Telegram · **Size:** medium
 
 ### What we want
 A background worker in the app that sends logs and app errors to our VPS, so we see problems at
@@ -552,9 +584,9 @@ There is no log file and no `uncaughtException` / `unhandledRejection` handler.
 
 ---
 
-## VPS: encrypted client backups, tied to licences
+## BL-01 · VPS: encrypted client backups, tied to licences
 
-**Added:** 2026-12-01 · **Status:** IN PROGRESS — designed (server repo `docs/spec-copies.md`); server tasks C1–C5 done, C6–C9 and app K1–K4 to do; licences (the second half of this item) not started · **Size:** large (licence + crypto + server)
+**Priority:** P1 · **Added:** 2026-12-01 · **Status:** IN PROGRESS — designed (server repo `docs/spec-copies.md`); server tasks C1–C5 done, C6–C9 and app K1–K4 to do; licences (the second half of this item) not started · **Size:** large (licence + crypto + server)
 
 ### What we want
 1. Each client's app sends its database to our VPS (public IP), **encrypted on the client PC before
@@ -617,9 +649,9 @@ would add ~150 ms, all clients would stop together if the VPS fails and the owne
 clients' children's data and uptime, and an "encrypted, we can't read it" backup design would no
 longer hold. A full cloud-hosted tier could come much later (needs a safe offline/sync story).
 
-## Remote access for client staff (VPN)
+## BL-10 · Remote access for client staff (VPN)
 
-**Added:** 2026-12-02 · **Status:** idea, test first · **Size:** medium
+**Priority:** P3 · **Added:** 2026-12-02 · **Status:** idea, test first · **Size:** medium
 
 Staff working remotely run the normal FC Manager app as a secondary computer connected to the
 client's main PC through a private network (WireGuard hosted on our VPS).
@@ -633,9 +665,9 @@ client's main PC through a private network (WireGuard hosted on our VPS).
 - **First a short experiment:** a test network on the VPS + two computers → does the app work over a
   VPN, how does it feel with the delay.
 
-## VPS as a stand-in main PC (failover)
+## BL-09 · VPS as a stand-in main PC (failover)
 
-**Added:** 2026-12-02 · **Status:** idea (needs the encrypted-backup item) · **Size:** large
+**Priority:** P3 · **Added:** 2026-12-02 · **Status:** idea (needs the encrypted-backup item) · **Size:** large
 
 If a client's main PC dies, start that client's latest copy on the VPS and let the client's computers connect
 to it (HTTPS) until a new main PC is set up. Needs: a headless client server reusing `service.js` +
