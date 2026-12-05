@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Monitor, Network, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Info, ToggleRight } from 'lucide-react';
+import { FileDigit, Trash2, Monitor, Network, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Info, ToggleRight, Tags } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { FeaturesSettings } from '../components/Features';
 import { AboutSettings } from '../components/About';
@@ -54,6 +54,9 @@ export default function Settings({ route, nav, appState, setAppState }) {
     (!auth.required || auth.user?.is_admin) && { id: 'users', label: t('users.tab'), icon: UserCog },
     (!auth.required || auth.user?.is_admin) && { id: 'features', label: t('features.tab'), icon: ToggleRight },
     { id: 'about', label: t('about.tab'), icon: Info },
+    // «Գնացուցակ»: the prices set in the program (today the individual lessons'). Seen with the Individual menu,
+    // changed with the «Ակումբի տվյալներ» tick, as when it was on the Club page.
+    auth.can('individual.view') && { id: 'prices', label: t('prices.tab'), icon: Tags },
   ].filter(Boolean);
   const [picked, setTab] = useState(route.tab || tabs[0].id);
   const tab = tabs.some((x) => x.id === picked) ? picked : tabs[0].id;
@@ -76,6 +79,7 @@ export default function Settings({ route, nav, appState, setAppState }) {
         {tab === 'notify' && <NotifySettings />}
         {tab === 'features' && <FeaturesSettings />}
         {tab === 'about' &&<AboutSettings appState={appState} />}
+        {tab === 'prices' && <IndividualPrices />}
       </div>
     </>
   );
@@ -173,7 +177,6 @@ function ClubSettings() {
       </div>
     </div>
     <ContractNumbering />
-    <IndividualPrices />
     </>
   );
 }
