@@ -28,6 +28,7 @@ function clerk(service, perms) {
 test('links lists a linked chat with the full name and how it was linked', () => {
   const { service, id } = setup();
   service.parentBot.handle(share(1, '+37491234567'), NOW);
+  service.parentBot.handle(msg(1, BUTTONS.hy.yes), NOW);
   const rows = ok(service.call('parentBot.links'));
   assert.equal(rows.length, 1);
   assert.deepEqual(
@@ -41,6 +42,7 @@ test('links lists a linked chat with the full name and how it was linked', () =>
 test('unlink removes the chat, resets its state and the next press is the welcome', () => {
   const { service, db } = setup();
   service.parentBot.handle(share(1, '+37491234567'), NOW);
+  service.parentBot.handle(msg(1, BUTTONS.hy.yes), NOW);
   service.parentBot.handle(msg(1, BUTTONS.hy.debts), NOW);
   assert.equal(ok(service.call('parentBot.unlink', { chatId: '1' })), true);
   assert.equal(ok(service.call('parentBot.links')).length, 0);

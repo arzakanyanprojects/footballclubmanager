@@ -65,6 +65,7 @@ test('linked chat whose student is inactive gets contact-the-club on all info bu
   const { db, add, handle } = setup();
   const id = add('Արա', '091 23 45 67');
   handle(share(1, '091234567'));
+  handle(msg(1, BUTTONS.hy.yes));
   db.prepare(`UPDATE students SET status = 'archived' WHERE id = ?`).run(id);
   for (const b of [BUTTONS.hy.debts, BUTTONS.hy.last, BUTTONS.hy.howToPay, BUTTONS.hy.contact]) {
     const replies = handle(msg(1, b)).replies;
@@ -80,7 +81,7 @@ test('pick: a phone changed since the share no longer links the child', () => {
   const anna = add('Աննա', '091 23 45 67');
   handle(share(1, '091234567'));
   db.prepare('UPDATE students SET parent_phone = ? WHERE id = ?').run('099 00 00 00', anna);
-  assert.equal(handle(msg(1, 'Աննա')).replies[0].text, CLUB);
+  assert.equal(handle(msg(1, 'Աննա Տեստյան')).replies[0].text, CLUB);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM parent_chats').get().n, 0);
 });
 
@@ -89,7 +90,7 @@ test('pick: an unchanged phone links as before', () => {
   add('Արամ', '091 23 45 67');
   const anna = add('Աննա', '091 23 45 67');
   handle(share(1, '091234567'));
-  assert.equal(handle(msg(1, 'Աննա')).replies[0].keyboard, 'main');
+  assert.equal(handle(msg(1, 'Աննա Տեստյան')).replies[0].keyboard, 'main');
   assert.equal(db.prepare('SELECT student_id FROM parent_chats').get().student_id, anna);
 });
 
@@ -97,6 +98,7 @@ test('links no longer returns the phone', () => {
   const { add, handle, bot } = setup();
   add('Արա', '091 23 45 67');
   handle(share(1, '091234567'));
+  handle(msg(1, BUTTONS.hy.yes));
   assert.equal('phone' in bot.links()[0], false);
 });
 
@@ -106,7 +108,9 @@ test('unlink fails only this chat pending reminders', () => {
   const a = add('Արա', '091 23 45 67');
   const b = add('Բաբկեն', '099 11 22 33');
   handle(share(1, '091234567'));
+  handle(msg(1, BUTTONS.hy.yes));
   handle(share(2, '099112233'));
+  handle(msg(2, BUTTONS.hy.yes));
   const ins = db.prepare(`INSERT INTO outbox (channel, recipient, body, kind, student_id, period, created_by) VALUES ('telegram-parent', ?, 'x', 'reminder-tg', ?, '2026-12', 'FC Manager')`);
   ins.run('1', a);
   ins.run('2', b);
@@ -334,6 +338,7 @@ test('queued reminders are remembered in the config state and announce a change'
   const id = add('Արա', '091 23 45 67');
   db.prepare(`INSERT INTO charges (student_id, kind, period, amount, due_date, status) VALUES (?, 'monthly', '2026-12', 30000, '2026-12-10', 'unpaid')`).run(id);
   handle(share(1, '091234567'));
+  handle(msg(1, BUTTONS.hy.yes));
   const cfg = { ...PB_CFG, parentBot: { ...PB_CFG.parentBot, reminder16: true }, state: {} };
   const saved = [];
   let changed = 0;

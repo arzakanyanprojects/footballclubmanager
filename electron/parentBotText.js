@@ -39,6 +39,8 @@ const BUTTONS = {
     howToPay: 'ℹ️ Ինչպես վճարել',
     contact: '📞 Կապ ակումբի հետ',
     lang: '🌐 English',
+    yes: '✅ Այո',
+    no: '❌ Ոչ',
   },
   en: {
     share: '📱 Share my phone number',
@@ -47,17 +49,23 @@ const BUTTONS = {
     howToPay: 'ℹ️ How to pay',
     contact: '📞 Contact the club',
     lang: '🌐 Հայերեն',
+    yes: '✅ Yes',
+    no: '❌ No',
   },
 };
 
 // {name} placeholders are filled by T(); {phone} already carries its own separator (or is empty).
 const MESSAGES = {
   hy: {
-    welcome: 'Բարի գալուստ, {club}։\nԱյս բոտը ցույց է տալիս միայն երեխայի անունը, պարտքերը և վճարումները։\nԵրեխային կապելու համար սեղմեք «📱 Կիսվել հեռախոսահամարով»։',
+    welcome: 'Բարի գալուստ, {club}։\nԱյս բոտը ցույց է տալիս միայն երեխայի անունը, պարտքերը և վճարումները։\nԵրեխային կապելու համար սեղմեք «📱 Կիսվել հեռախոսահամարով» կամ գրեք ձեր հեռախոսահամարը (օր.՝ 091 234567)։',
     contactClub: 'Խնդրում ենք կապվել ակումբի հետ{phone}',
     alreadyLinked: 'Այս զրույցն արդեն կապված է։',
     linked: 'Կապված է՝ {names}',
-    pick: 'Ընտրեք երեխային',
+    pick: 'Ընտրեք ձեր երեխային․ ընտրելով՝ հաստատում եք, որ նա ձերն է։',
+    confirm: '{lines}\n\nՃի՞շտ է',
+    confirmLine: '{name} — ծնող՝ {parent}',
+    confirmLineNoParent: '{name}',
+    notConfirmed: 'Լավ, երեխան չի կապվել։ Եթե համարը ճիշտ է, կապվեք ակումբի հետ{phone}',
     noDebt: 'Պարտք չկա ✔',
     total: 'Ընդամենը՝ {sum}',
     overdue: '⚠ ժամկետանց',
@@ -67,11 +75,15 @@ const MESSAGES = {
     notLinked: 'Նախ կապեք երեխային՝ հեռախոսահամարով։',
   },
   en: {
-    welcome: 'Welcome to {club}.\nThis bot shows only your child\'s first name, debts and payments.\nTo link your child, press “📱 Share my phone number”.',
+    welcome: 'Welcome to {club}.\nThis bot shows only your child\'s first name, debts and payments.\nTo link your child, press “📱 Share my phone number” or type your phone number (e.g. 091 234567).',
     contactClub: 'Please contact the club{phone}',
     alreadyLinked: 'This chat is already linked.',
     linked: 'Linked: {names}',
-    pick: 'Choose the child',
+    pick: 'Choose your child; choosing confirms that the child is yours.',
+    confirm: '{lines}\n\nIs this correct?',
+    confirmLine: '{name} — parent: {parent}',
+    confirmLineNoParent: '{name}',
+    notConfirmed: 'OK, the child was not linked. If the number is right, please contact the club{phone}',
     noDebt: 'No debt ✔',
     total: 'Total: {sum}',
     overdue: '⚠ overdue',

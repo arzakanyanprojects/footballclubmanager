@@ -406,7 +406,10 @@ function ParentBotCard({ pb, set, save, act, canEdit }) {
           {(links || []).map((row) => (
             <div key={row.chat_id} className="row small">
               <span className="grow">
-                {row.first_name} {row.last_name} <span className="muted">· {fmtDateTime(row.created_at)}</span>
+                {row.first_name} {row.last_name} <span className="muted">
+                  · {fmtDateTime(row.created_at)}
+                  {['phone', 'typed'].includes(row.linked_by) && ` · ${t(`notify.pb.linkedBy.${row.linked_by}`)}`}
+                </span>
               </span>
               <Button size="sm" variant="ghost" onClick={() => unlink(row)}>
                 {t('notify.pb.unlink')}

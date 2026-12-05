@@ -14,6 +14,7 @@ const msg = (chatId, { text, contact, type = 'private' } = {}, updateId = ++uid,
   message: { chat: { id: chatId, type }, from: { id: from }, ...(text != null ? { text } : {}), ...(contact ? { contact } : {}) },
 });
 const share = (chatId, phone, userId = chatId) => msg(chatId, { contact: { phone_number: phone, user_id: userId } });
+const yes = (chatId) => msg(chatId, { text: BUTTONS.hy.yes });
 
 function setup(notify = {}) {
   const { service, db } = makeService(notify);
@@ -37,7 +38,8 @@ const stored = (db) => db.prepare(`SELECT value FROM settings WHERE key = 'paren
 test('phone links the matching child', () => {
   const { db, add, handle } = setup();
   const id = add('Արա', { phone: '091 23 45 67' });
-  const { replies } = handle(share(1, '+37491234567'));
+  assert.equal(handle(share(1, '+37491234567')).replies[0].keyboard, 'confirm');
+  const { replies } = handle(yes(1));
   assert.deepEqual(rows(db).map((r) => [r.chat_id, r.student_id, r.linked_by]), [['1', id, 'phone']]);
   assert.equal(replies[0].keyboard, 'main');
   assert.equal(replies[0].chatId, '1');
@@ -82,7 +84,8 @@ test('phone shared by siblings links the lowest id and greets the whole set', ()
   const a = add('Արա', { phone: '091 23 45 67' });
   const b = add('Անի', { phone: '091 23 45 67' });
   ok(service.call('students.link', { id: a, otherId: b, relation: 'sibling' }));
-  const { replies } = handle(share(1, '091234567'));
+  handle(share(1, '091234567'));
+  const { replies } = handle(yes(1));
   assert.equal(rows(db).length, 1);
   assert.equal(rows(db)[0].student_id, a);
   assert.match(replies[0].text, /Արա/);
@@ -95,12 +98,12 @@ test('pick only from offered candidates', () => {
   const anna = add('Աննա', { phone: '091 23 45 67' });
   add('Գոռ', { phone: '099 00 00 00' });
   const first = handle(share(1, '091234567')).replies[0];
-  assert.deepEqual(first.keyboard, { pick: ['Արամ', 'Աննա'] });
+  assert.deepEqual(first.keyboard, { pick: ['Արամ Տեստյան', 'Աննա Տեստյան'] });
   assert.equal(first.text, T('hy', 'pick'));
   const again = say(1, 'Գոռ').replies[0];
   assert.equal(rows(db).length, 0);
-  assert.deepEqual(again.keyboard, { pick: ['Արամ', 'Աննա'] });
-  const done = say(1, 'Աննա').replies[0];
+  assert.deepEqual(again.keyboard, { pick: ['Արամ Տեստյան', 'Աննա Տեստյան'] });
+  const done = say(1, 'Աննա Տեստյան').replies[0];
   assert.equal(done.keyboard, 'main');
   assert.deepEqual(rows(db).map((r) => [r.student_id, r.linked_by]), [[anna, 'phone']]);
 });
@@ -109,7 +112,7 @@ test('same first names get the birth year', () => {
   const { add, handle } = setup();
   add('Արամ', { phone: '091 23 45 67', birth_date: '2014-03-01' });
   add('Արամ', { phone: '091 23 45 67', birth_date: '2016-03-01' });
-  assert.deepEqual(handle(share(1, '091234567')).replies[0].keyboard, { pick: ['Արամ (2014)', 'Արամ (2016)'] });
+  assert.deepEqual(handle(share(1, '091234567')).replies[0].keyboard, { pick: ['Արամ Տեստյան (2014)', 'Արամ Տեստյան (2016)'] });
 });
 
 test('linked chat refuses another child', () => {
@@ -117,6 +120,7 @@ test('linked chat refuses another child', () => {
   const a = add('Արա', { phone: '091 23 45 67' });
   add('Բաբկեն', { phone: '099 11 22 33' });
   handle(share(1, '091234567'));
+  handle(yes(1));
   assert.equal(handle(share(1, '099112233')).replies[0].text, T('hy', 'alreadyLinked'));
   assert.equal(say(1, '099112233').replies[0].text, T('hy', 'alreadyLinked'));
   assert.equal(say(2, 'x').replies[0].keyboard, 'link');
@@ -131,24 +135,30 @@ test('update_id stored with the change', () => {
   handle(u);
   assert.equal(stored(db).value, '10');
   assert.deepEqual(handle(u).replies, []);
+  const y = yes(1);
+  y.update_id = 11;
+  handle(y);
+  assert.deepEqual(handle(y).replies, []);
   assert.equal(rows(db).length, 1);
 });
 
 test('nothing is stored when handling throws', () => {
   const { db, add, handle } = setup();
   add('Արա', { phone: '091 23 45 67' });
-  db.exec('DROP TABLE parent_bot_state'); // makes the state write fail after the link insert
-  const u = share(1, '091234567');
+  handle(share(1, '091234567'));
+  db.exec("CREATE TRIGGER boom BEFORE INSERT ON parent_bot_state BEGIN SELECT RAISE(ABORT, 'x'); END"); // the state write fails after the link insert
+  const u = yes(1);
   u.update_id = 77;
   assert.throws(() => handle(u));
   assert.equal(rows(db).length, 0);
-  assert.equal(stored(db), undefined);
+  assert.notEqual(stored(db).value, '77');
 });
 
 test('language toggle', () => {
   const { db, add, handle } = setup();
   add('Արա', { phone: '091 23 45 67' });
   handle(share(1, '091234567'));
+  handle(yes(1));
   const lang = () => db.prepare('SELECT lang FROM parent_bot_state WHERE chat_id = ?').get('1').lang;
   const r = handle(msg(1, { text: BUTTONS.hy.lang })).replies[0];
   assert.equal(lang(), 'en');

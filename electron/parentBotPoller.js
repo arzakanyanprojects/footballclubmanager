@@ -38,6 +38,7 @@ function keyboardFor(kb, lang) {
   const b = BUTTONS[lang] || BUTTONS.hy;
   let rows;
   if (kb === 'link' || kb === 'contact') rows = [[{ text: b.share, request_contact: true }]];
+  else if (kb === 'confirm') rows = [[{ text: b.yes }, { text: b.no }]];
   else if (kb === 'main') rows = [[{ text: b.debts }, { text: b.last }], [{ text: b.howToPay }, { text: b.contact }], [{ text: b.lang }]];
   else if (kb.pick) rows = kb.pick.map((label) => [{ text: label }]);
   else return undefined;
