@@ -55,10 +55,18 @@ Contract numbers follow a pattern (`26-08-` + the next number), so anyone could 
 children's debts and names. **Proposal: verify the parent by phone number.** Telegram's "Share my phone
 number" button gives the bot the phone number of that Telegram account (Telegram confirms it; the parent cannot
 type someone else's).
-- **Decided (owner, 2026-12-05): contract number + phone.** The parent types the child's contract number
-  and presses "Share my phone number"; the chat is linked only when **both match the same child**
-  (`contract_no` and `parent_phone`, phone compared in one format: +374 / 0…, spaces ignored).
-- If they do not match: "Please contact the club" (no hint whether the contract exists or which part was wrong).
+- **Decided (owner, 2026-12-05): contract number OR phone number** — either one is enough to link:
+  - **Phone:** "Share my phone number" → linked to the child whose `parent_phone` matches (compared in one
+    format: +374 / 0…, spaces ignored). Safe: Telegram confirms the number.
+  - **Contract number:** typed by the parent → linked to the child with that `contract_no`.
+- **Risk of the contract-number way (noted for the owner):** numbers are sequential, so a stranger could guess
+  one and see a child's first name and debt. Guards that keep it small without changing the rule:
+  - few tries per chat (e.g. 3 wrong numbers → locked for 1 h; 10 a day), same answer for "wrong" and "locked";
+  - a contract number can link **one chat only**; a second chat trying the same number gets "Please contact
+    the club" and the club is alerted (staff bot);
+  - every new link is listed for staff («Ծնողները բոտում»: child, how linked, date) and staff can unlink it;
+  - the bot shows only the first name, debts and payments — no surname, group, phone or other data.
+- If nothing matches: "Please contact the club" (no hint whether the contract exists).
 - Rate limit + lock after a few wrong tries; the parent can unlink ("Stop"); staff can unlink a chat.
 - Show only what the parent needs: the child's first name, the months owed and the total; no other data.
 
