@@ -19,7 +19,12 @@ const moved = new Set(OWN_MENUS.flatMap(([, perms]) => perms));
 export const PERM_SECTIONS = CATALOG.sections.flatMap((s) => {
   const perms = s.perms.map((p) => `${s.id}.${p}`);
   if (s.id !== 'settings') return [{ id: s.id, perms }];
-  return [{ id: s.id, perms: perms.filter((p) => !moved.has(p)) }, ...OWN_MENUS.map(([id, own]) => ({ id, perms: own.filter((p) => perms.includes(p)) }))];
+  // covers: the Settings group's «None / View only / All» still switches every settings tick, its three own-menu
+  // groups included (as before BL-16), so «None» on Settings really takes all settings rights away.
+  return [
+    { id: s.id, perms: perms.filter((p) => !moved.has(p)), covers: perms },
+    ...OWN_MENUS.map(([id, own]) => ({ id, perms: own.filter((p) => perms.includes(p)) })),
+  ];
 });
 // The group a tick is shown in, e.g. «settings.log» → «activity».
 export const permSectionOf = (perm) => PERM_SECTIONS.find((s) => s.perms.includes(perm))?.id || perm.split('.')[0];
@@ -595,11 +600,22 @@ export function PermsEditor({ value, onChange, base }) {
       return n;
     });
   const tick = (perm, on) => onChange(on ? withRequirements(value, perm) : closePerms(new Set([...value].filter((p) => p !== perm))));
+  // The ticks a group's «None / View only / All» switches: its own, or for Settings every settings tick (covers).
+  const switched = (sec) => sec.covers || sec.perms;
   const setSection = (sec, mode) => {
-    const n = new Set([...value].filter((p) => !sec.perms.includes(p)));
-    if (mode === 'all') sec.perms.forEach((p) => n.add(p));
-    if (mode === 'view') sec.perms.filter((p) => VIEW_PERMS.has(p)).forEach((p) => n.add(p));
+    const all = switched(sec);
+    const n = new Set([...value].filter((p) => !all.includes(p)));
+    if (mode === 'all') all.forEach((p) => n.add(p));
+    if (mode === 'view') all.filter((p) => VIEW_PERMS.has(p)).forEach((p) => n.add(p));
     onChange(closePerms(n));
+  };
+  // Which of «None / View only / All» the group's switched ticks match (none of them when mixed).
+  const sectionMode = (sec) => {
+    const all = switched(sec);
+    const n = all.filter((p) => value.has(p)).length;
+    if (n === 0) return 'none';
+    if (n === all.length) return 'all';
+    return all.every((p) => value.has(p) === VIEW_PERMS.has(p)) ? 'view' : null;
   };
   const changed = base ? ALL_PERMS.filter((p) => value.has(p) !== base.has(p)) : [];
   const label = (p) => t(`perm.${p}`);
@@ -639,12 +655,12 @@ export function PermsEditor({ value, onChange, base }) {
                 {secChanged && <span className="perm-dot" title={t('roles.changedHere')} />}
               </button>
               <Segmented
-                value={on === 0 ? 'none' : on === sec.perms.length ? 'all' : sec.perms.every((p) => value.has(p) === VIEW_PERMS.has(p)) ? 'view' : null}
+                value={sectionMode(sec)}
                 onChange={(v) => setSection(sec, v)}
-                // «View only» only where the group has a viewing tick (Club and Automations have none).
+                // «View only» only where the switched ticks have a viewing one (Club and Automations have none).
                 options={[
                   { value: 'none', label: t('perm.none') },
-                  sec.perms.some((p) => VIEW_PERMS.has(p)) && { value: 'view', label: t('perm.viewOnly') },
+                  switched(sec).some((p) => VIEW_PERMS.has(p)) && { value: 'view', label: t('perm.viewOnly') },
                   { value: 'all', label: t('perm.all') },
                 ].filter(Boolean)}
               />
