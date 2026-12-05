@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { UserPlus, Link2, Unlink } from 'lucide-react';
 import { useT, monthName } from '../i18n';
-import { useCan } from './Auth';
+import { useCan, permSectionOf } from './Auth';
 import { useRpc, rpc, fmtDate, fmtDateTime, money, khNo } from '../lib';
 import { Avatar, Badge, Button, Empty, Field, Loading, Modal, Money, SearchBox, useAction, useClub, useConfirm } from './ui';
 import { useStudentForm } from './StudentFormHost';
@@ -284,7 +284,7 @@ export function historyText(t, e, fmtMoney, on = () => true) {
   // A user's or a role's permissions: the ticks added (+) and taken away (−), the role, the groups.
   const lines = [];
   if (/^(user|role)\.(create|update)$/.test(e.action)) {
-    const tick = (p) => `${t(`users.section_${p.split('.')[0]}`)} · ${t(`perm.${p}`)}`;
+    const tick = (p) => `${t(`users.section_${permSectionOf(p)}`)} · ${t(`perm.${p}`)}`;
     if (m.renamed) lines.push(`${m.renamed} → ${e.details || ''}`);
     if (m.name) lines.push(`${t('users.name')}: ${m.name[0] || '—'} → ${m.name[1] || '—'}`);
     if (m.admin !== undefined) lines.push(`${t('users.admin')}: ${m.admin ? '✓' : '✕'}`);
