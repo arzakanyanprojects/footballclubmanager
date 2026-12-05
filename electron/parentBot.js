@@ -1,6 +1,6 @@
 // Parents' Telegram bot: linking a chat to a student. Pure logic over the service's database helpers;
 // no network. handle() returns the replies, the caller sends them after the commit.
-const { normalizePhone, BUTTONS, T } = require('./parentBotText');
+const { normalizePhone, money, monthName, partLabel, receiptNo, BUTTONS, T } = require('./parentBotText');
 
 const WRONG_LIMIT = 5;
 const LOCK_MS = 10 * 60000;
@@ -130,10 +130,69 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     return link(state, s.id, 'contract', null);
   }
 
-  // The four info buttons belong to the next step; until then they answer nothing.
-  const infoButton = () => [];
+  // The linked student and everyone connected to them, active only. A deleted student leaves no row, so the chat is unlinked.
+  function studentsOf(chatId) {
+    const id = linkedStudent(String(chatId));
+    const own = id != null ? one(`SELECT id, first_name FROM students WHERE id = :id AND ${ACTIVE}`, { id }) : null;
+    const related = id != null ? relatedOf(id).filter((r) => r.status === 'active') : [];
+    const seen = new Set();
+    return [own, ...related]
+      .filter((s) => s && !seen.has(s.id) && seen.add(s.id))
+      .map((s) => ({ id: s.id, first_name: s.first_name }))
+      .sort((a, b) => a.id - b.id);
+  }
 
-  function linkedChat(state, studentId, message) {
+  const firstName = (studentId) => one('SELECT first_name FROM students WHERE id = :id', { id: studentId })?.first_name || '';
+
+  function chargeLine(c, lang) {
+    if (c.kind === 'monthly' && c.period) return `${monthName(c.period, lang)} — ${money(c.amount)} ${partLabel(c.month_part, lang)}`.trim();
+    return `${c.description || ''} — ${money(c.amount)}`;
+  }
+
+  // Text for one student's unpaid charges; null when nothing is owed. `today` is passed in so tests don't use the clock.
+  function debtText(studentId, lang, today) {
+    const rows = all(
+      `SELECT kind, period, description, amount, due_date, month_part FROM charges WHERE student_id = :studentId AND status = 'unpaid'
+       ORDER BY COALESCE(period, substr(due_date, 1, 7), ''), due_date, id`,
+      { studentId }
+    );
+    if (!rows.length) return null;
+    const lines = rows.map((c) => `${chargeLine(c, lang)}${c.due_date && c.due_date < today ? ` ${T(lang, 'overdue')}` : ''}`);
+    const sum = rows.reduce((t, c) => t + c.amount, 0);
+    return [firstName(studentId), ...lines, T(lang, 'total', { sum: money(sum) })].join('\n');
+  }
+
+  // The newest payment; every charge paid at that same moment is listed (one line per month).
+  function lastPaymentText(studentId, lang) {
+    const last = one(`SELECT MAX(paid_at) AS at FROM charges WHERE student_id = :studentId AND status = 'paid' AND paid_at IS NOT NULL`, { studentId })?.at;
+    if (!last) return T(lang, 'noPayments');
+    const rows = all(
+      `SELECT kind, period, description, amount, hdm_receipt FROM charges WHERE student_id = :studentId AND status = 'paid' AND paid_at = :last ORDER BY period, id`,
+      { studentId, last }
+    );
+    const date = `${last.slice(8, 10)}.${last.slice(5, 7)}.${last.slice(0, 4)}`;
+    const lines = rows.map((c) => `${date} — ${money(c.amount)} — ${c.kind === 'monthly' && c.period ? monthName(c.period, lang) : c.description || ''}`);
+    const receipts = [...new Set(rows.map((c) => c.hdm_receipt).filter(Boolean))];
+    const tail = receipts.map((r) => `${lang === 'en' ? 'Fiscal receipt №' : 'ՀԴՄ կտրոն №'} ${receiptNo(r)}`);
+    return [firstName(studentId), ...lines, ...tail].join('\n');
+  }
+
+  const localToday = (now) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+  function infoButton(state, text, now) {
+    const { chat_id: chatId, lang } = state;
+    const b = BUTTONS[lang];
+    const students = studentsOf(chatId);
+    if (text === b.debts) {
+      const texts = students.map((s) => debtText(s.id, lang, localToday(now))).filter(Boolean);
+      return (texts.length ? texts : [T(lang, 'noDebt')]).map((t) => reply(chatId, t, 'main'));
+    }
+    if (text === b.last) return students.map((s) => reply(chatId, lastPaymentText(s.id, lang), 'main'));
+    if (text === b.howToPay) return [reply(chatId, String((getNotify ? getNotify() : null)?.parentBot?.howToPay || '').trim() || T(lang, 'howToPayEmpty'), 'main')];
+    return [{ ...contactClub(chatId, lang), keyboard: 'main' }];
+  }
+
+  function linkedChat(state, studentId, message, now) {
     const chatId = state.chat_id;
     const text = String(message.text || '').trim();
     const b = BUTTONS[state.lang];
@@ -142,7 +201,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
       saveState({ ...state, lang });
       return [reply(chatId, T(lang, 'linked', { names: namesOf(studentId) }), 'main')];
     }
-    if ([b.debts, b.last, b.howToPay, b.contact].includes(text)) return infoButton(state, studentId, text);
+    if ([b.debts, b.last, b.howToPay, b.contact].includes(text)) return infoButton(state, text, now);
     // Contact, the contract button, a number, /start: this chat keeps its child.
     return [reply(chatId, T(state.lang, 'alreadyLinked'), 'main')];
   }
@@ -164,7 +223,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const chatId = String(message.chat.id);
     const state = getState(chatId);
     const studentId = linkedStudent(chatId);
-    return studentId ? linkedChat(state, studentId, message) : unlinkedChat(state, message, now);
+    return studentId ? linkedChat(state, studentId, message, now) : unlinkedChat(state, message, now);
   }
 
   // One update = one transaction: the changes and the stored update_id commit together, or neither does.
@@ -184,7 +243,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     }
   }
 
-  return { handle };
+  return { handle, studentsOf, debtText, lastPaymentText };
 }
 
 module.exports = { createParentBot };
