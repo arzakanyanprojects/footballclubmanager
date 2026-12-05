@@ -34,9 +34,10 @@ Split the left side menu into two titled blocks (owner's sketch, 2026-12-05):
 - Check small screens (laptop 768 px high): the menu must scroll, not hide the bottom block.
 - QA on the main PC and a secondary PC, with an admin and a limited user.
 
+### Decided
+- 2026-12-05 (owner): the first item of the bottom block keeps the name «Կարգավորումներ» (not renamed).
+
 ### Open questions for the owner
-- Keep «Կարգավորումներ» as the first item of the bottom block (as sketched), or rename it, e.g.
-  «Ընդհանուր» / "General", since the block title is already «Կարգավորումներ»?
 - Order of the bottom items: Կարգավորումներ, Մատյան, Ակումբ, Ավտոմատացումներ (as written) — OK?
 
 ---
