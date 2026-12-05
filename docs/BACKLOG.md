@@ -16,6 +16,7 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 
 | ID | Priority | Item | Size |
 |---|---|---|---|
+| BL-17 | **P1 — deadline: released before 15 Dec 2026** | New monthly fee from January 2027 (30 000 → 25 000, non-competition groups) | small–medium |
 | BL-01 | P1 | VPS: encrypted client backups, tied to licences | large |
 | BL-11 | P1 | Report the database size without the WAL file | small |
 | BL-12 | P1 | CortixSoft credit inside the app | small |
@@ -32,6 +33,72 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
 | BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
 | BL-02 | Done | Background reporting of logs and app errors to our server | medium |
+
+---
+
+## BL-17 · New monthly fee from January 2027 (30 000 → 25 000, non-competition groups)
+
+**Priority:** P1 (deadline) · **Added:** 2026-12-05 · **Status:** idea, plan proposed · **Size:** small–medium (~3–5 days incl. QA)
+
+### What the client wants
+From **January 2027** every student of a **non-competition** group pays **25 000** a month instead of
+30 000; a student with a 50% discount pays **12 500** instead of 15 000. Months up to December 2026 stay
+at the old price.
+
+### How fees work today (checked in the code, 2026-12-05)
+- Each group has a full monthly fee (`groups.monthly_fee`, 30 000 / 35 000) and a flag «Առաջնություն»
+  (`groups.championship` = competition team). **Non-competition = championship off** («Ուսումնամարզական»).
+- Each student has their **own** fee (`students.monthly_fee`), already discounted: 30 000, 15 000 for 50%,
+  0 for free, or a special agreed amount. Their discount category is `students.category`.
+- Changing a student's fee today re-prices that student's unpaid months **from the current month on**
+  (`repriceMonthly`). The ՀԴՄ receipt prints the **group's** fee × the month's share, then the discount
+  (student's fee vs the group's fee) → with group 25 000 and student 12 500 it prints
+  «25000.00 × …» and «Զեղչ 50 %» by itself.
+- So doing it by hand today means editing every group and every student, and on the right day: done in
+  December it would also re-price December's unpaid month at 25 000 (wrong); done in January it is
+  ~hundreds of edits with mistakes likely. → a small tool is needed.
+
+### Plan (proposal): «Նոր գին ամսից» — a price change from a chosen month
+In Settings → Club (or Groups), admin only (`payments.fee`):
+1. **Choose:** from month (2027-01), old fee 30 000 → new fee 25 000, groups (pre-ticked: all
+   non-competition groups with fee 30 000; the owner can untick/tick).
+2. **Preview** (nothing saved yet), per student:
+   - fee 30 000 → 25 000;
+   - discounted fees scale by the same ratio (25/30): 15 000 → 12 500 (50%), 22 500 → 18 750 (25%) …;
+   - fee 0 (free) stays 0;
+   - a **special fee** that is not 30 000 × a discount → listed as "check by hand", not changed;
+   - individual («Անհատական») students and competition groups are not touched.
+   Excel export of the preview so the accountant can check it.
+3. **Save as scheduled:** the change is stored and applied **on the first app start on/after
+   1 Jan 2027** (the club is closed 16 Dec – 15 Jan, nobody has to be there): one database transaction
+   (power-cut safe: all or nothing, applied once even after a restart), restore point taken just before.
+   It sets the groups' fee, the students' fees, and re-prices **unpaid** monthly charges with period
+   ≥ 2027-01 only (December and earlier never change).
+4. Every change goes in Մատյան («Գնի փոփոխություն 2027-01») and in the student's history.
+5. After it: new students in those groups get 25 000 by default; new contracts print 25 000.
+
+### Things to check / edge cases
+- **January 2027 is a part month** (closure until 15 Jan) → 25 000 × 0.5 = 12 500, with 50% → 6 250;
+  receipt code 85.60 for the closure month stays as today.
+- **January already paid ahead at 30 000** (or 15 000): never changed automatically; the preview lists
+  them → the club decides (refund / leave as a credit / keep).
+- Unpaid January charge created before the change (e.g. pre-billed): re-priced, as long as it was at
+  the usual price.
+- Automations that set fees (`setFee`) must not undo the new price.
+- Secondary PCs: the change runs only on the main PC (source of truth); clients just see the new data.
+- Contracts already signed keep their old amount in the document (the club's legal question, not ours).
+- Tests: scaling + rounding, special fees left alone, December untouched, paid months untouched,
+  power cut in the middle, applied once; QA host + client.
+
+### Quick way if there is no time (fallback, no code)
+On the first working day of January (after 1 Jan, before taking payments): change the groups' fee and
+each student's fee by hand (Students → fee). The app then re-prices January and later unpaid months.
+Slow and easy to get wrong; only if BL-17 is not released in time.
+
+### Open questions for the client
+- Exactly which groups: all non-competition («Ուսումնամարզական») groups? Any 35 000 groups affected?
+- Students with special agreed fees (not 30 000 / 15 000 / 0): change them, and to what?
+- January already paid at the old price: refund, credit, or keep?
 
 ---
 
