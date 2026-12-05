@@ -1,11 +1,12 @@
 // Reads the parents' bot messages on the main PC (long polling) and sends the answers.
 // Host only. Talks to the Bot API through fetchImpl so tests never touch the network.
-const { BUTTONS } = require('./parentBotText');
+const { BUTTONS, clip } = require('./parentBotText');
 
 const POLL_SECONDS = 25;
 const POLL_ABORT_MS = 35000; // a bit over Telegram's own long-poll wait
 const SEND_ABORT_MS = 15000;
 const RETRY_MS = 30000;
+const CONFLICT_RETRY_MS = 5 * 60000; // another reader may be a short-lived copy of the app: look again later
 const POISON_LIMIT = 3;
 
 // Bot API call with an abort timer; resolves to { status, data } (data may be null) and throws on network errors.
@@ -36,14 +37,14 @@ function keyboardFor(kb, lang) {
   if (!kb) return undefined;
   const b = BUTTONS[lang] || BUTTONS.hy;
   let rows;
-  if (kb === 'link' || kb === 'contact') rows = [[{ text: b.share, request_contact: true }], [{ text: b.contract }]];
+  if (kb === 'link' || kb === 'contact') rows = [[{ text: b.share, request_contact: true }]];
   else if (kb === 'main') rows = [[{ text: b.debts }, { text: b.last }], [{ text: b.howToPay }, { text: b.contact }], [{ text: b.lang }]];
   else if (kb.pick) rows = kb.pick.map((label) => [{ text: label }]);
   else return undefined;
   return { keyboard: rows, resize_keyboard: true };
 }
 
-function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHandled, retryMs = RETRY_MS }) {
+function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHandled, retryMs = RETRY_MS, conflictRetryMs = CONFLICT_RETRY_MS }) {
   const ctl = new AbortController();
   let stopped = false;
   let state = 'off';
@@ -65,7 +66,7 @@ function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHa
     try {
       const r = await callApi(
         fetchImpl, token, 'sendMessage',
-        { chat_id: reply.chatId, text: reply.text, disable_web_page_preview: true, ...(reply_markup ? { reply_markup } : {}) },
+        { chat_id: reply.chatId, text: clip(reply.text), disable_web_page_preview: true, ...(reply_markup ? { reply_markup } : {}) },
         SEND_ABORT_MS, ctl.signal
       );
       if (codeOf(r) !== 200) logger?.error?.('parentBot', 'sendMessage failed', codeOf(r));
@@ -83,6 +84,7 @@ function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHa
         logger?.error?.('parentBot', `update ${update.update_id} failed (${attempt}/${POISON_LIMIT})`, err);
       }
     }
+    logger?.error?.('parentBot', `update ${update.update_id} skipped after ${POISON_LIMIT} failures`);
     pb.skipUpdate(update.update_id);
     return null;
   }
@@ -111,7 +113,12 @@ function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHa
         );
         if (stopped) return;
         const code = codeOf(r);
-        if (code === 409) { state = 'conflict'; error = 'another program reads this bot'; return; }
+        if (code === 409) {
+          state = 'conflict';
+          error = 'another program reads this bot';
+          await sleep(conflictRetryMs); // stop() wakes this wait; badToken below still ends the loop
+          continue;
+        }
         if (code === 401) { state = 'badToken'; error = 'bad token'; return; }
         if (code !== 200 || !r.data?.ok) throw new Error(`getUpdates ${code}`);
         state = 'running';
@@ -151,8 +158,14 @@ function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHa
 
 // getMe for the "Check" button in settings.
 async function checkParentBot(fetchImpl, token) {
-  const r = await callApi(fetchImpl || fetch, token, 'getMe', {}, SEND_ABORT_MS);
-  if (codeOf(r) !== 200 || !r.data?.ok) return { ok: false };
+  let r;
+  try {
+    r = await callApi(fetchImpl || fetch, token, 'getMe', {}, SEND_ABORT_MS);
+  } catch (err) {
+    return { ok: false, reason: 'offline', error: String(err.message || err) };
+  }
+  if (codeOf(r) === 401) return { ok: false, reason: 'badToken' };
+  if (codeOf(r) !== 200 || !r.data?.ok) return { ok: false, reason: 'failed', error: `getMe ${codeOf(r)}` };
   return { ok: true, username: r.data.result?.username };
 }
 

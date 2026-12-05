@@ -237,13 +237,13 @@ async function startBackend() {
     notifier = notify.startWorker({
       getConfig: notifyCfg,
       getService: () => service,
+      onChanged: onWrite, // the parents' reminders are rows written outside the RPC path
       getAttachment: (m) => buildReportAttachment(service, JSON.parse(m.attachment)),
       saveState: (patch) => {
         config.notify = notify.merge(notifyCfg(), { state: patch });
         saveConfig();
       },
     });
-    restartParentBot();
     // Once: the automations that were switches in Ծանուցումներ become rules (Settings → Ավտոմատացումներ).
     if (!config.notify?.automationsMigrated) {
       try {
@@ -258,6 +258,7 @@ async function startBackend() {
       }
     }
     service.ensureMonthlyCharges();
+    restartParentBot(); // only now: the host start-up got this far with a usable database
     if (lastStop && !lastStop.lastAction) {
       try {
         lastStop.lastAction = service.lastAction();
@@ -857,6 +858,9 @@ function registerIpc() {
     // Same for the parents' day-16 reminder: it starts with the next 16th, so old debts don't flood parents.
     if (next.parentBot.reminder16 && !before.parentBot.reminder16) next.state = { ...next.state, parentReminderFrom: notify.reminderFrom(new Date()) };
     if (patch?.telegram?.chats) next.telegram.chats = patch.telegram.chats; // lists are replaced, not merged
+    // One token = one reader: the staff bot's token would make the two bots fight over getUpdates.
+    const pbToken = String(next.parentBot.token || '').trim();
+    if (pbToken && pbToken === String(next.telegram.token || '').trim()) return { ...notifyState(), error: 'SAME_TOKEN' };
     config.notify = next;
     saveConfig();
     if (before.parentBot.enabled !== next.parentBot.enabled || before.parentBot.token !== next.parentBot.token) restartParentBot();
@@ -890,11 +894,11 @@ function registerIpc() {
   handle('notify:parentBotStatus', () => (parentBotPoller ? parentBotPoller.status() : { state: 'off' }));
   handle('notify:parentBotCheck', async () => {
     const r = await attempt(() => checkParentBot(fetch, notifyCfg().parentBot?.token));
-    if (!r.ok) return { ok: false, error: r.detail };
+    if (!r.ok) return { ok: false, reason: 'failed', error: r.detail };
     // The token works again (fixed, or the other reader is gone): start the reader that gave up.
     const st = parentBotPoller?.status().state;
     if (r.result.ok && (st === 'conflict' || st === 'badToken')) restartParentBot();
-    return r.result;
+    return r.result; // { ok: false, reason: 'badToken' | 'offline' | 'failed', error } tells the card what to say
   });
   handle('notify:findChats', () => attempt(() => notify.findChats(notifyCfg())));
   handle('notify:run', (_e, kind) =>
@@ -1658,6 +1662,8 @@ if (!app.requestSingleInstanceLock()) {
     } catch (err) {
       if (config.mode === 'host') {
         dbDamaged = true;
+        parentBotPoller?.stop(); // never keep answering parents on a database that failed to start up
+        parentBotPoller = null;
         if (lastStop && lastStop.dbCheck === null) lastStop.dbCheck = `${err.message}`.slice(0, 300);
       }
       logger.error('db', 'Could not open the database', err);

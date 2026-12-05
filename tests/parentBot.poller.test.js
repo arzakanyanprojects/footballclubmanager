@@ -80,7 +80,7 @@ test('handles updates in order and sends each reply to its chat; onHandled fires
   bot.stop();
 });
 
-test('keyboards: main is 3 rows (2-2-1), link has a contact button, pick is one per row', async () => {
+test('keyboards: main is 3 rows (2-2-1), link has only the contact button, pick is one per row', async () => {
   const replies = { 1: 'main', 2: 'link', 3: { pick: ['A', 'B'] } };
   const svc = fakeService({ handle: (u) => ({ replies: [{ chatId: 'c', text: 't', keyboard: replies[u.update_id] }] }) });
   const tg = fakeTelegram({ batches: [[{ update_id: 1 }, { update_id: 2 }, { update_id: 3 }]] });
@@ -90,18 +90,27 @@ test('keyboards: main is 3 rows (2-2-1), link has a contact button, pick is one 
   assert.deepEqual(main.keyboard.map((r) => r.length), [2, 2, 1]);
   assert.equal(main.resize_keyboard, true);
   assert.equal(link.keyboard[0][0].request_contact, true);
-  assert.equal(link.keyboard.flat().length, 2);
+  assert.equal(link.keyboard.flat().length, 1);
   assert.deepEqual(pick.keyboard, [[{ text: 'A' }], [{ text: 'B' }]]);
   bot.stop();
 });
 
-test('409 -> conflict and the loop stops', async () => {
+test('409 -> conflict, then it looks again after the conflict wait', async () => {
   const tg = fakeTelegram({ getUpdatesFail: (json) => json(409, { ok: false, error_code: 409 }) });
-  const bot = start(fakeService(), tg);
+  const bot = start(fakeService(), tg, { conflictRetryMs: 40 });
   assert.ok(await until(() => bot.status().state === 'conflict'));
-  await wait(80);
-  assert.equal(tg.of('getUpdates').length, 1);
+  assert.ok(await until(() => tg.of('getUpdates').length >= 2));
   bot.stop();
+});
+
+test('stop() cancels the conflict wait at once', async () => {
+  const tg = fakeTelegram({ getUpdatesFail: (json) => json(409, { ok: false, error_code: 409 }) });
+  const bot = start(fakeService(), tg, { conflictRetryMs: 60000 });
+  assert.ok(await until(() => bot.status().state === 'conflict'));
+  bot.stop();
+  await wait(60);
+  assert.equal(tg.of('getUpdates').length, 1);
+  assert.equal(bot.status().state, 'off');
 });
 
 test('401 -> badToken, also when only the JSON carries the code', async () => {
