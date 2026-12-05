@@ -145,6 +145,13 @@ function startWorker({ getConfig, saveState, getService, getAttachment }) {
     } catch (err) {
       console.error('[notify] schedule failed:', err.message);
     }
+    try {
+      // Own try/catch: a failing reminder must not stop the automations above or the sending below.
+      const cfg = getConfig();
+      if (cfg.parentBot?.enabled && cfg.parentBot?.reminder16) service.parentBot.queueReminders(new Date(), cfg.state?.parentReminderFrom);
+    } catch (err) {
+      console.error('[notify] parent reminders failed:', err.message);
+    }
     sendPending();
   }
 

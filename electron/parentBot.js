@@ -243,7 +243,41 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     }
   }
 
-  return { handle, studentsOf, debtText, lastPaymentText };
+  // Day-16 reminders: from 12:00 on the 16th, catch-up later in the month; once per (chat, student, month).
+  // A failed row still counts as sent, so a retry loop can never become a second message.
+  function queueReminders(now, fromPeriod) {
+    const today = localToday(now);
+    const period = today.slice(0, 7);
+    if (now.getDate() < 16 || (now.getDate() === 16 && now.getHours() < 12)) return 0;
+    if (fromPeriod && period < fromPeriod) return 0;
+    let queued = 0;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const chat of all('SELECT DISTINCT chat_id FROM parent_chats ORDER BY chat_id')) {
+        const lang = getState(chat.chat_id).lang;
+        for (const s of studentsOf(chat.chat_id)) {
+          const debt = debtText(s.id, lang, today);
+          if (debt == null) continue;
+          const sent = one(`SELECT 1 AS x FROM outbox WHERE recipient = :chat AND student_id = :id AND kind = 'reminder-tg' AND period = :period`, { chat: chat.chat_id, id: s.id, period });
+          if (sent) continue;
+          // debtText opens with the first name; the reminder opens with its own head instead.
+          const body = [T(lang, 'reminderHead', { name: s.first_name }), ...debt.split('\n').slice(1)].join('\n');
+          run(
+            `INSERT INTO outbox (channel, recipient, body, kind, student_id, period, created_by) VALUES ('telegram-parent', :chat, :body, 'reminder-tg', :id, :period, 'FC Manager')`,
+            { chat: chat.chat_id, body, id: s.id, period }
+          );
+          queued++;
+        }
+      }
+      db.exec('COMMIT');
+      return queued;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return { handle, studentsOf, debtText, lastPaymentText, queueReminders };
 }
 
 module.exports = { createParentBot };
