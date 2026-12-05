@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startParentBot } = require('../electron/parentBotPoller');
+const { BUTTONS } = require('../electron/parentBotText');
 const { makeService } = require('./helpers');
 
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -91,7 +92,7 @@ test('keyboards: main is 3 rows (2-2-1), link has only the contact button, pick 
   assert.equal(main.resize_keyboard, true);
   assert.equal(link.keyboard[0][0].request_contact, true);
   assert.equal(link.keyboard.flat().length, 1);
-  assert.deepEqual(pick.keyboard, [[{ text: 'A' }], [{ text: 'B' }]]);
+  assert.deepEqual(pick.keyboard, [[{ text: 'A' }], [{ text: 'B' }], [{ text: BUTTONS.en.none }]]);
   bot.stop();
 });
 

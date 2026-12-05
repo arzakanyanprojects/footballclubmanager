@@ -613,7 +613,7 @@ const MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
       );
       INSERT INTO parent_chats_new (chat_id, student_id, linked_by, phone, created_at)
-        SELECT chat_id, student_id, linked_by, phone, created_at FROM parent_chats;
+        SELECT chat_id, student_id, linked_by, phone, created_at FROM parent_chats WHERE student_id IN (SELECT id FROM students);
       DROP TABLE parent_chats;
       ALTER TABLE parent_chats_new RENAME TO parent_chats;
       CREATE INDEX IF NOT EXISTS idx_parent_chats_student ON parent_chats(student_id);
@@ -624,7 +624,8 @@ const MIGRATIONS = [
         awaiting TEXT CHECK (awaiting IS NULL OR awaiting IN ('contract', 'pick', 'confirm')),
         candidates TEXT,
         wrong INTEGER NOT NULL DEFAULT 0,
-        locked_until TEXT
+        locked_until TEXT,
+        tries_since TEXT
       );
       INSERT INTO parent_bot_state_new (chat_id, lang, awaiting, candidates, wrong, locked_until)
         SELECT chat_id, lang, awaiting, candidates, wrong, locked_until FROM parent_bot_state;

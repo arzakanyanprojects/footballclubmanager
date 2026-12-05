@@ -40,7 +40,7 @@ function keyboardFor(kb, lang) {
   if (kb === 'link' || kb === 'contact') rows = [[{ text: b.share, request_contact: true }]];
   else if (kb === 'confirm') rows = [[{ text: b.yes }, { text: b.no }]];
   else if (kb === 'main') rows = [[{ text: b.debts }, { text: b.last }], [{ text: b.howToPay }, { text: b.contact }], [{ text: b.lang }]];
-  else if (kb.pick) rows = kb.pick.map((label) => [{ text: label }]);
+  else if (kb.pick) rows = [...kb.pick.map((label) => [{ text: label }]), [{ text: b.none }]];
   else return undefined;
   return { keyboard: rows, resize_keyboard: true };
 }

@@ -41,6 +41,7 @@ const BUTTONS = {
     lang: '🌐 English',
     yes: '✅ Այո',
     no: '❌ Ոչ',
+    none: '❌ Ոչ մեկը',
   },
   en: {
     share: '📱 Share my phone number',
@@ -51,6 +52,7 @@ const BUTTONS = {
     lang: '🌐 Հայերեն',
     yes: '✅ Yes',
     no: '❌ No',
+    none: '❌ None of these',
   },
 };
 

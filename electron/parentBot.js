@@ -6,6 +6,8 @@ const { normalizePhone, money, monthName, partLabel, receiptNo, BUTTONS, T } = r
 const ACTIVE = `status = 'active'`;
 const TYPED_MAX = 5; // typed numbers per chat before the lock
 const TYPED_LOCK_MS = 10 * 60000;
+const TYPED_WINDOW_MS = 10 * 60000; // the tries are counted inside this window
+const STEP_TTL_MS = 30 * 60000; // a pending confirm / pick expires
 
 function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
   const setting = (key) => one('SELECT value FROM settings WHERE key = :key', { key })?.value;
@@ -14,14 +16,14 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
 
   const getState = (chatId) => {
     const s = one('SELECT * FROM parent_bot_state WHERE chat_id = :chatId', { chatId });
-    return s ? { ...s, candidates: s.candidates ? JSON.parse(s.candidates) : null } : { chat_id: chatId, lang: 'hy', awaiting: null, candidates: null, wrong: 0, locked_until: null };
+    return s ? { ...s, candidates: s.candidates ? JSON.parse(s.candidates) : null } : { chat_id: chatId, lang: 'hy', awaiting: null, candidates: null, wrong: 0, locked_until: null, tries_since: null };
   };
   const saveState = (s) =>
     run(
-      `INSERT INTO parent_bot_state (chat_id, lang, awaiting, candidates, wrong, locked_until)
-       VALUES (:chat_id, :lang, :awaiting, :candidates, :wrong, :locked_until)
+      `INSERT INTO parent_bot_state (chat_id, lang, awaiting, candidates, wrong, locked_until, tries_since)
+       VALUES (:chat_id, :lang, :awaiting, :candidates, :wrong, :locked_until, :tries_since)
        ON CONFLICT(chat_id) DO UPDATE SET lang = excluded.lang, awaiting = excluded.awaiting, candidates = excluded.candidates,
-         wrong = excluded.wrong, locked_until = excluded.locked_until`,
+         wrong = excluded.wrong, locked_until = excluded.locked_until, tries_since = excluded.tries_since`,
       { ...s, candidates: s.candidates ? JSON.stringify(s.candidates) : null }
     );
 
@@ -48,7 +50,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
   function link(state, studentId, by, phone) {
     run('INSERT INTO parent_chats (chat_id, student_id, linked_by, phone) VALUES (:chatId, :studentId, :by, :phone)', { chatId: state.chat_id, studentId, by, phone: phone || null });
     // A successful link ends the attempt counter too.
-    saveState({ ...state, awaiting: null, candidates: null, wrong: 0 });
+    saveState({ ...state, awaiting: null, candidates: null, wrong: 0, tries_since: null });
     return reply(state.chat_id, T(state.lang, 'linked', { names: namesOf(studentId) }), 'main');
   }
 
@@ -65,47 +67,52 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     return labels.map((x) => ({ id: x.id, label: still.get(x.label) > 1 ? `${x.label} #${x.id}` : x.label }));
   }
 
-  // Students of the family (the matching child first, who is the one linked), as «name — parent» lines for the confirm step.
-  function askConfirm(state, phone, by, first, family) {
-    const rest = activeStudents().filter((s) => family.has(s.id) && s.id !== first.id);
-    const list = [first, ...rest].map((s) => {
+  // Only the students whose parent phone is the typed / shared number are shown (the lowest id first, who is linked):
+  // the confirm step must not reveal more than the number itself proves.
+  function askConfirm(state, phone, by, matches, now) {
+    const list = matches.map((s) => {
       const parent = String(s.parent_name || '').trim();
       const label = parent ? T(state.lang, 'confirmLine', { name: fullName(s), parent }) : T(state.lang, 'confirmLineNoParent', { name: fullName(s) });
       return { id: s.id, label };
     });
-    saveState({ ...state, awaiting: 'confirm', candidates: { phone, by, list } });
+    saveState({ ...state, awaiting: 'confirm', candidates: { phone, by, at: now.getTime(), list } });
     return confirmReply(state.chat_id, state.lang, list);
   }
 
   const confirmReply = (chatId, lang, list) => reply(chatId, T(lang, 'confirm', { lines: list.map((c) => c.label).join('\n') }), 'confirm');
 
-  // Phone (shared or typed) -> the family it belongs to; the parent confirms before anything is linked.
-  function propose(state, phone, by) {
+  // Phone (shared or typed) -> the matching students; the parent confirms before anything is linked.
+  function propose(state, phone, by, now) {
     const lang = state.lang;
     const matches = phone ? activeStudents().filter((s) => normalizePhone(s.parent_phone) === phone) : [];
     if (!matches.length) return contactClub(state.chat_id, lang);
     const first = matches[0];
     const family = new Set([first.id, ...relatedOf(first.id).map((r) => r.id)]);
-    if (matches.every((s) => family.has(s.id))) return askConfirm(state, phone, by, first, family);
+    if (matches.every((s) => family.has(s.id))) return askConfirm(state, phone, by, matches, now);
     const candidates = candidatesFor(matches);
     // The phone is kept with the candidates: the pick step checks it still belongs to the chosen child.
-    saveState({ ...state, awaiting: 'pick', candidates: { phone, by, list: candidates } });
+    saveState({ ...state, awaiting: 'pick', candidates: { phone, by, at: now.getTime(), list: candidates } });
     return reply(state.chat_id, T(lang, 'pick'), { pick: candidates.map((c) => c.label) });
   }
 
-  function byContact(state, contact, from) {
+  function byContact(state, contact, from, now) {
     // Telegram vouches for the number only when the contact is the sender's own card.
     if (!contact.user_id || String(contact.user_id) !== String(from)) return contactClub(state.chat_id, state.lang);
-    return propose(state, normalizePhone(contact.phone_number), 'phone');
+    return propose(state, normalizePhone(contact.phone_number), 'phone', now);
   }
 
-  // A typed number is a guess anyone can make: at most TYPED_MAX tries, then the chat is locked for TYPED_LOCK_MS.
+  // A typed number is a guess anyone can make: at most TYPED_MAX tries inside one window, then the chat is locked.
   function byTyped(state, phone, now) {
     if (state.locked_until && new Date(state.locked_until) > now) return contactClub(state.chat_id, state.lang);
-    const wrong = state.wrong + 1;
-    const counted = wrong >= TYPED_MAX ? { ...state, wrong: 0, locked_until: new Date(now.getTime() + TYPED_LOCK_MS).toISOString() } : { ...state, wrong, locked_until: null };
+    const since = state.tries_since ? new Date(state.tries_since).getTime() : NaN;
+    const open = Number.isFinite(since) && now.getTime() - since <= TYPED_WINDOW_MS;
+    const wrong = (open ? state.wrong : 0) + 1;
+    const counted =
+      wrong >= TYPED_MAX
+        ? { ...state, wrong: 0, tries_since: null, locked_until: new Date(now.getTime() + TYPED_LOCK_MS).toISOString() }
+        : { ...state, wrong, tries_since: open ? state.tries_since : now.toISOString(), locked_until: null };
     saveState(counted);
-    return propose(counted, phone, 'typed');
+    return propose(counted, phone, 'typed', now);
   }
 
   // The club may have changed the phone since the share; then this chat has no claim on the child any more.
@@ -116,9 +123,18 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
   }
 
   const byOf = (c) => (c?.by === 'typed' ? 'typed' : 'phone');
+  const isYes = (t) => t === BUTTONS.hy.yes || t === BUTTONS.en.yes;
+  const isNo = (t) => t === BUTTONS.hy.no || t === BUTTONS.en.no || t === BUTTONS.hy.none || t === BUTTONS.en.none;
+
+  // «No» / «None of these»: nothing is linked and the parent may try again.
+  function declined(state) {
+    saveState({ ...state, awaiting: null, candidates: null });
+    return reply(state.chat_id, T(state.lang, 'notConfirmed', { phone: clubPhone(state.lang) }), 'link');
+  }
 
   function byPick(state, text) {
     const { phone, list = [] } = state.candidates || {};
+    if (isNo(text)) return declined(state);
     const hit = list.find((c) => c.label === text);
     const student = hit && one(`SELECT id, parent_phone FROM students WHERE id = :id AND ${ACTIVE}`, { id: hit.id });
     if (!student) return reply(state.chat_id, T(state.lang, 'pick'), { pick: list.map((c) => c.label) });
@@ -128,15 +144,12 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
 
   function byConfirm(state, text) {
     const { phone, list } = state.candidates;
-    if (text === BUTTONS.hy.yes || text === BUTTONS.en.yes) {
+    if (isYes(text)) {
       const student = one(`SELECT id, parent_phone FROM students WHERE id = :id AND ${ACTIVE}`, { id: list[0].id });
       if (!claimOk(state, student, phone)) return contactClub(state.chat_id, state.lang);
       return link(state, student.id, byOf(state.candidates), phone);
     }
-    if (text === BUTTONS.hy.no || text === BUTTONS.en.no) {
-      saveState({ ...state, awaiting: null, candidates: null });
-      return reply(state.chat_id, T(state.lang, 'notConfirmed', { phone: clubPhone(state.lang) }), 'link');
-    }
+    if (isNo(text)) return declined(state);
     return confirmReply(state.chat_id, state.lang, list);
   }
 
@@ -221,12 +234,15 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
   function unlinkedChat(state, message, now) {
     const chatId = state.chat_id;
     const text = String(message.text || '').trim();
-    if (message.contact) return [byContact(state, message.contact, message.from?.id)];
-    // Old rows (an array, no phone, no `by`) cannot be checked any more: start again from the welcome.
+    if (message.contact) return [byContact(state, message.contact, message.from?.id, now)];
+    // Old rows (no phone / `by` / time) and steps older than STEP_TTL_MS are dropped: the message is read as a new one.
     const c = state.candidates;
-    const stepOk = Array.isArray(c?.list) && c.list.length > 0 && c.phone && (c.by === 'phone' || c.by === 'typed');
-    if (state.awaiting === 'confirm' && stepOk) return [byConfirm(state, text)];
-    if (state.awaiting === 'pick' && stepOk) return [byPick(state, text)];
+    const fresh = typeof c?.at === 'number' && now.getTime() - c.at <= STEP_TTL_MS;
+    const stepOk = fresh && Array.isArray(c.list) && c.list.length > 0 && c.phone && (c.by === 'phone' || c.by === 'typed');
+    // A new number or /start inside a step restarts it, so the parent is never stuck on a wrong list.
+    const restart = text === '/start' || normalizePhone(text);
+    if (stepOk && state.awaiting === 'confirm' && (isYes(text) || isNo(text) || !restart)) return [byConfirm(state, text)];
+    if (stepOk && state.awaiting === 'pick' && (isNo(text) || c.list.some((x) => x.label === text) || !restart)) return [byPick(state, text)];
     if (state.awaiting) saveState({ ...state, awaiting: null, candidates: null });
     const typed = normalizePhone(text);
     if (typed) return [byTyped({ ...state, awaiting: null, candidates: null }, typed, now)];
