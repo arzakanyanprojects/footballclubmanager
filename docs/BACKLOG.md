@@ -22,6 +22,7 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-12 | P1 | CortixSoft credit inside the app | small |
 | BL-16 | P1 | Side menu in blocks: «Կառավարում» and «Կարգավորումներ» | small |
 | BL-18 | P2 | Telegram bot for parents: see the child's debt (and more) | first version small–medium, full medium |
+| BL-19 | P2 (with BL-18) | Telegram mark on the student + «Գրել ծնողին» via the parents' bot | small |
 | BL-03 | P2 | Updates from our own server, then make the GitHub repo private | small–medium |
 | BL-06 | P2 | Password recovery | small–medium |
 | BL-07 | P2 | Admin platform on our server: see all clients at a glance | medium |
@@ -34,6 +35,42 @@ Priorities set 2026-12-05 (proposed by Claude, owner may change them).
 | BL-13 | P3 | Put Cloudflare (free plan) in front of *.cortixsoft.com | small |
 | BL-14 | P3 | Server control from the CortixSoft Telegram bot (maintenance buttons) | medium |
 | BL-02 | Done | Background reporting of logs and app errors to our server | medium |
+
+---
+
+## BL-19 · Telegram mark on the student + «Գրել ծնողին» via the parents' bot
+
+**Priority:** P2 (build together with BL-18, needs it) · **Added:** 2026-12-05 · **Status:** idea · **Size:** small (~2–3 days on top of BL-18)
+
+### What the owner wants
+1. When a student's parent is linked to the parents' Telegram bot (BL-18), the student page shows a
+   **Telegram icon right after the discount icon** (`StudentProfile.jsx`, next to the «Կարգավիճակ»
+   `DiscountBurst` mark; when there is no discount icon it takes its place).
+   Hover: «Ծնողը միացված է Telegram բոտին · 05.12.2026» / "Parent linked to the Telegram bot".
+2. **«Գրել ծնողին» uses Telegram automatically** for such a student, instead of WhatsApp / Viber.
+
+### How «Գրել ծնողին» works today (checked 2026-12-05)
+`src/components/Messenger.jsx`: opens WhatsApp Desktop (text typed in) or Viber Desktop (text copied, Ctrl+V)
+on that computer, with the club's number; a person presses Send. Used on the student page, in the debtors
+list («Հիշեցնել բոլորին») and after a payment («Ուղարկե՞լ վճարման հաստատումը»).
+
+### With a linked parent
+- Same window, same texts and templates (reminder, receipt, free text, termination); the channel shows
+  **Telegram** and the button is «Ուղարկել Telegram-ով» — the **bot sends the message itself**, no
+  WhatsApp/Viber window, no Ctrl+V. Result in the window: "Sent ✔" / "Will be sent when online".
+- Sent through the outbox queue (power-cut / offline safe, never twice), like the bot's payment message.
+- A small switch in the window to still use WhatsApp / Viber for this message (e.g. the parent asked).
+- "Remind all": linked parents get Telegram automatically, the rest go the WhatsApp/Viber way as today.
+- After a payment: the bot already sends the payment message (BL-18), so the «send the confirmation?»
+  offer is not shown for linked parents (no double message).
+- The message goes **only to the linked chat(s) of that student** (and never to another family); written in
+  Մատյան (who sent what, when).
+- Works from secondary PCs too: they ask the main PC to send it (the bot runs only on the main PC).
+
+### Also (small, same work)
+- Students list: optional column / filter "Telegram" (linked or not) to see who still needs to join.
+- The same icon in the debtors list next to the name.
+- New strings hy + en.
 
 ---
 
