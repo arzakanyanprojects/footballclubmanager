@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileDigit, Trash2, Building2, Monitor, Network, History, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Workflow, Info, ToggleRight } from 'lucide-react';
+import { FileDigit, Trash2, Monitor, Network, Save, RefreshCw, Copy, Eye, EyeOff, LogOut, Server, Receipt, UserCog, ImagePlus, BellRing, Activity, Database, Printer, Plus, Info, ToggleRight } from 'lucide-react';
 import { AutomationsSettings } from '../components/Automations';
 import { FeaturesSettings } from '../components/Features';
 import { AboutSettings } from '../components/About';

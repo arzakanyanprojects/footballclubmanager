@@ -329,6 +329,26 @@ export default function StudentProfile({ id, nav }) {
                 />
                 <Ro label={t('individual.startMonth')} value={fmtDate(s.join_date)} />
                 <Ro label={t('individual.status')} value={t(s.status === 'inactive' ? 'individual.inactive' : 'individual.active')} />
+                {/* Data the individual form doesn't have (e.g. a student who was moved to individual): shown only when
+                    filled, so nothing stored is hidden. */}
+                {[
+                  ['students.patronymic', s.patronymic],
+                  ['students.birthDate', s.birth_date && fmtDate(s.birth_date)],
+                  ['students.documentNo', s.document_no],
+                  ['students.contractNo', s.contract_no],
+                  ['parent.lastName', s.parent_last_name],
+                  ['parent.ssn', s.parent_ssn],
+                  ['parent.docNo', s.parent_doc_no],
+                  ['parent.docIssuer', s.parent_doc_issuer],
+                  ['parent.docDate', s.parent_doc_date && fmtDate(s.parent_doc_date)],
+                  ['parent.messenger', s.parent_messenger],
+                  ['parent.email', s.parent_email],
+                  ['parent.address', s.parent_address],
+                ]
+                  .filter(([, v]) => v != null && String(v).trim() !== '')
+                  .map(([k, v]) => (
+                    <Ro key={k} label={t(k)} value={v} />
+                  ))}
               </div>
             </FormSection>
           ) : (
