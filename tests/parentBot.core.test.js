@@ -35,9 +35,9 @@ test('receiptNo pads to 8 digits', () => {
 
 test('hy and en have the same buttons and messages', () => {
   assert.deepEqual(Object.keys(txt.BUTTONS.hy).sort(), Object.keys(txt.BUTTONS.en).sort());
-  for (const k of ['share', 'contract', 'debts', 'last', 'howToPay', 'contact', 'lang']) assert.ok(txt.BUTTONS.hy[k], k);
+  for (const k of ['share', 'debts', 'last', 'howToPay', 'contact', 'lang']) assert.ok(txt.BUTTONS.hy[k], k);
   assert.deepEqual(Object.keys(txt.MESSAGES.hy).sort(), Object.keys(txt.MESSAGES.en).sort());
-  for (const k of ['welcome', 'askContract', 'contactClub', 'alreadyLinked', 'linked', 'pick', 'noDebt', 'total',
+  for (const k of ['welcome', 'contactClub', 'alreadyLinked', 'linked', 'pick', 'noDebt', 'total',
     'overdue', 'noPayments', 'reminderHead', 'howToPayEmpty', 'notLinked']) assert.ok(txt.MESSAGES.hy[k], k);
 });
 

@@ -32,7 +32,6 @@ function setup(notify = {}) {
   return { service, db, add, say, press, handle };
 }
 const rows = (db) => db.prepare('SELECT * FROM parent_chats ORDER BY chat_id').all();
-const alerts = (db) => db.prepare(`SELECT * FROM outbox WHERE kind = 'parent-bot'`).all();
 const stored = (db) => db.prepare(`SELECT value FROM settings WHERE key = 'parent_bot_update_id'`).get();
 
 test('phone links the matching child', () => {
@@ -113,82 +112,13 @@ test('same first names get the birth year', () => {
   assert.deepEqual(handle(share(1, '091234567')).replies[0].keyboard, { pick: ['Արամ (2014)', 'Արամ (2016)'] });
 });
 
-test('contract links once', () => {
-  const { db, add, say, press } = setup(NOTIFY_ON);
-  const id = add('Արա', { contract: '26-08-15' });
-  press(1, BUTTONS.hy.contract);
-  const r = say(1, ' 26-08-15 ').replies[0];
-  assert.equal(r.keyboard, 'main');
-  assert.deepEqual(rows(db).map((x) => [x.student_id, x.linked_by]), [[id, 'contract']]);
-  press(2, BUTTONS.hy.contract);
-  assert.equal(say(2, '26-08-15').replies[0].text, CLUB);
-  assert.equal(rows(db).length, 1);
-  const a = alerts(db);
-  assert.equal(a.length, 1);
-  assert.equal(a[0].channel, 'telegram');
-  assert.equal(a[0].recipient, '555');
-});
-
-test('no staff alert when the staff bot is off', () => {
-  const { db, add, say, press } = setup({ telegram: { enabled: false, chats: [{ id: 555 }] } });
-  add('Արա', { contract: '26-08-15' });
-  press(1, BUTTONS.hy.contract);
-  say(1, '26-08-15');
-  press(2, BUTTONS.hy.contract);
-  say(2, '26-08-15');
-  assert.equal(alerts(db).length, 0);
-});
-
-test('contract number is case-insensitive', () => {
-  const { add, say, press } = setup();
-  add('Արա', { contract: 'ab-12' });
-  press(1, BUTTONS.hy.contract);
-  assert.equal(say(1, 'AB-12').replies[0].keyboard, 'main');
-});
-
-test('5 wrong numbers lock for 10 minutes', () => {
-  const { db, add, say, press } = setup();
-  add('Արա', { contract: '26-08-15' });
-  press(1, BUTTONS.hy.contract);
-  for (let i = 0; i < 5; i++) say(1, `bad${i}`);
-  assert.equal(say(1, '26-08-15', minutes(5)).replies[0].text, CLUB);
-  assert.equal(rows(db).length, 0);
-  assert.equal(say(1, '26-08-15', minutes(11)).replies[0].keyboard, 'main');
-  assert.equal(rows(db).length, 1);
-});
-
-test('global pause after 30 wrong in an hour', () => {
-  const { db, add, say, press } = setup(NOTIFY_ON);
-  add('Արա', { contract: '26-08-15' });
-  for (let c = 100; c < 131; c++) {
-    press(c, BUTTONS.hy.contract);
-    say(c, 'nope');
-  }
-  press(500, BUTTONS.hy.contract);
-  assert.equal(say(500, '26-08-15').replies[0].text, CLUB);
-  assert.equal(rows(db).length, 0);
-  assert.equal(alerts(db).length, 1);
-  assert.equal(say(500, '26-08-15', minutes(61)).replies[0].keyboard, 'main'); // the pause is over
-});
-
-test('phone linking still works while contract linking is paused', () => {
-  const { add, say, press, handle } = setup();
-  add('Արա', { phone: '091 23 45 67' });
-  for (let c = 100; c < 131; c++) {
-    press(c, BUTTONS.hy.contract);
-    say(c, 'nope');
-  }
-  assert.equal(handle(share(1, '091234567')).replies[0].keyboard, 'main');
-});
-
 test('linked chat refuses another child', () => {
-  const { db, add, say, press, handle } = setup();
+  const { db, add, say, handle } = setup();
   const a = add('Արա', { phone: '091 23 45 67' });
-  add('Բաբկեն', { phone: '099 11 22 33', contract: 'X-1' });
+  add('Բաբկեն', { phone: '099 11 22 33' });
   handle(share(1, '091234567'));
   assert.equal(handle(share(1, '099112233')).replies[0].text, T('hy', 'alreadyLinked'));
-  press(1, BUTTONS.hy.contract);
-  assert.equal(say(1, 'X-1').replies[0].text, T('hy', 'alreadyLinked'));
+  assert.equal(say(1, '099112233').replies[0].text, T('hy', 'alreadyLinked'));
   assert.equal(say(2, 'x').replies[0].keyboard, 'link');
   assert.deepEqual(rows(db).map((r) => r.student_id), [a]);
 });
@@ -228,25 +158,3 @@ test('language toggle', () => {
   assert.equal(lang(), 'hy');
 });
 
-test('contract already linked elsewhere looks exactly like a wrong number', () => {
-  const { db, add, say, press } = setup(NOTIFY_ON);
-  add('Արա', { contract: '26-08-15' });
-  press(1, BUTTONS.hy.contract);
-  say(1, '26-08-15'); // chat 1 owns the contract link
-  press(2, BUTTONS.hy.contract);
-  press(3, BUTTONS.hy.contract);
-  const elsewhere = say(2, '26-08-15').replies[0];
-  const miss = say(3, 'nope').replies[0];
-  assert.deepEqual(elsewhere, { ...miss, chatId: '2' });
-  const st = (c) => db.prepare('SELECT awaiting, wrong, locked_until FROM parent_bot_state WHERE chat_id = ?').get(c);
-  assert.deepEqual(st('2'), st('3'));
-  // The next message is treated as another number in both cases, and 5 tries lock the chat.
-  assert.deepEqual(say(2, 'x').replies[0], { ...say(3, 'x').replies[0], chatId: '2' });
-  for (let i = 0; i < 3; i++) { say(2, '26-08-15'); say(3, 'nope'); }
-  assert.deepEqual(st('2'), st('3'));
-  assert.ok(st('2').locked_until === null || st('2').wrong === 0);
-  const before = alerts(db).length;
-  say(2, '26-08-15'); // locked: no count, no alert
-  assert.equal(alerts(db).length, before);
-  assert.equal(rows(db).length, 1);
-});

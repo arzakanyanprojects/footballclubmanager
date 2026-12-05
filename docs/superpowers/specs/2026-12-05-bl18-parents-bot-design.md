@@ -8,8 +8,9 @@ wants parents to see their child's debt themselves in Telegram, and get one remi
 
 ## Goals (first version)
 1. Each club runs **its own** parents' bot (made by the club in @BotFather, its own token, separate from the staff bot).
-2. A parent links their chat by **sharing their phone number** (matched to `parent_phone`) **or typing the
-   contract number** (matched to `contract_no`).
+2. A parent links their chat by **sharing their phone number** (matched to `parent_phone`).
+   > **Changed 2026-12-05 (owner, after review): phone only.** Contract numbers are sequential, so a stranger could
+   > guess a neighbouring number and link a real child. Contract-number linking is removed.
 3. A linked chat is **locked to that student** and shows that student plus every student connected to them in
    «Փոխկապակցված» (`student_links`, the same set `relatedOf` returns). It never switches or grows from the chat.
 4. Buttons only (Telegram reply keyboard), hy by default, en on request.
@@ -45,14 +46,15 @@ wants parents to see their child's debt themselves in Telegram, and get one remi
 - **B. A tick in Ծանուցումներ, fixed day 16** — **chosen** by the owner. Simple for the club: one switch, next to the bot's token.
 
 ## Decided by the owner
-- Linking by phone **or** contract number. Either is enough.
+- ~~Linking by phone **or** contract number.~~ **Changed 2026-12-05 (owner, after review): phone only.**
 - Locked chat + related students, as above. Trying another number in a linked chat → "This chat is already linked. Contact the club to change it."
 - The buttons and texts below.
 - Reminder on the 16th, as a tick in Ծանուցումներ.
 
 ### Bot screens
-Not linked: greeting + privacy line, then the keyboard `📱 Կիսվել հեռախոսահամարով` (Telegram's request_contact) and
-`📄 Մուտքագրել պայմանագրի №` (the bot then asks for the number; the next text message is taken as the number).
+Not linked: greeting + privacy line (saying to press the share button), then the keyboard with one button,
+`📱 Կիսվել հեռախոսահամարով` (Telegram's request_contact). Any typed text shows the greeting again; a phone that is
+not found answers «contact the club». ~~`📄 Մուտքագրել պայմանագրի №`~~ — removed 2026-12-05 (phone only).
 
 Linked keyboard:
 ```
@@ -70,16 +72,16 @@ Linked keyboard:
 Day-16 reminder text: `Հիշեցում․ Արամի պարտքը՝` + the same month lines + total.
 
 ## Builder's calls (proposed, not yet confirmed by the owner)
-- **Security of contract-number linking:** 5 wrong numbers → chat locked 10 min (owner, 2026-12-05; no daily cap); the same
+- ~~**Security of contract-number linking:**~~ *struck 2026-12-05 (phone only; no contract linking, so no guards): 5 wrong numbers → chat locked 10 min (owner, 2026-12-05; no daily cap); the same
   "Please contact the club" answer for wrong / locked / already-linked-elsewhere. A student can be linked from
   **one chat by contract number**; a second chat trying it gets "contact the club" and the staff bot is alerted.
-  Phone linking can link several chats (both parents) because Telegram confirms the number.
-- **Global guard:** more than 30 wrong contract numbers in an hour across all chats → contract linking paused for
-  1 h for everyone (phone linking still works) and the staff bot is alerted.
-- **One contract chat:** at most one chat linked **by contract number** per student at a time; staff unlinking it
-  frees the number again. Phone-linked chats don't count towards it.
-- **Staff alerts** go to the existing staff bot chats (`notify.telegram.chats`) as a new message; if the staff bot is
-  off, the alert is skipped and the link still shows in the in-app list.
+  Phone linking can link several chats (both parents) because Telegram confirms the number.*
+- ~~**Global guard:** more than 30 wrong contract numbers in an hour across all chats → contract linking paused for
+  1 h for everyone (phone linking still works) and the staff bot is alerted.~~ *(struck 2026-12-05)*
+- ~~**One contract chat:** at most one chat linked **by contract number** per student at a time; staff unlinking it
+  frees the number again. Phone-linked chats don't count towards it.~~ *(struck 2026-12-05)*
+- ~~**Staff alerts** go to the existing staff bot chats (`notify.telegram.chats`) as a new message; if the staff bot is
+  off, the alert is skipped and the link still shows in the in-app list.~~ *(struck 2026-12-05: the contract alerts are gone)*
 - **Phone matching:** digits only; `0XXXXXXXX`, `374XXXXXXXX`, `+374 XX XXX XXX` all compare as the last 8 digits
   with the Armenian prefix. If one phone matches several students (owner, 2026-12-05): the bot shows their first names as
   buttons («Ընտրեք երեխային»), the parent picks one, and the chat is locked to that student (+ its related set),
@@ -108,6 +110,6 @@ Day-16 reminder text: `Հիշեցում․ Արամի պարտքը՝` + the same
 
 ## Left to the builder
 Exact module split (e.g. `electron/parentBot.js` beside `notify.js`), message formatting helpers, test layout.
-Tests: phone normalisation, contract-number guards (wrong tries, lock, one chat), locked chat refusing a second
+Tests: phone normalisation, locked chat refusing a second
 child, related students appearing/disappearing, update_id idempotency, reminder once per month and catch-up within
 the month only, host-only polling.

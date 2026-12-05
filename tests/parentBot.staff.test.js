@@ -34,17 +34,18 @@ test('links lists a linked chat with the full name and how it was linked', () =>
     [rows[0].chat_id, rows[0].student_id, rows[0].first_name, rows[0].last_name, rows[0].linked_by],
     ['1', id, 'Արա', 'Տեստյան', 'phone']
   );
+  assert.equal('phone' in rows[0], false); // staff list never carries the parent's number
   assert.ok(rows[0].created_at);
 });
 
 test('unlink removes the chat, resets its state and the next press is the welcome', () => {
   const { service, db } = setup();
   service.parentBot.handle(share(1, '+37491234567'), NOW);
-  service.parentBot.handle(msg(1, BUTTONS.hy.contract), NOW); // leaves it "awaiting" a number
+  service.parentBot.handle(msg(1, BUTTONS.hy.debts), NOW);
   assert.equal(ok(service.call('parentBot.unlink', { chatId: '1' })), true);
   assert.equal(ok(service.call('parentBot.links')).length, 0);
-  const st = db.prepare('SELECT awaiting, wrong FROM parent_bot_state WHERE chat_id = ?').get('1');
-  assert.deepEqual([st.awaiting, st.wrong], [null, 0]);
+  const st = db.prepare('SELECT awaiting FROM parent_bot_state WHERE chat_id = ?').get('1');
+  assert.equal(st.awaiting, null);
   assert.equal(service.parentBot.handle(msg(1, BUTTONS.hy.debts), NOW).replies[0].keyboard, 'link');
   const log = ok(service.call('activity.list', { limit: 20 })).rows.find((r) => r.action === 'parentBot.unlink');
   assert.match(log.details, /Արա Տեստյան/);
@@ -73,7 +74,7 @@ function clerk2(service) {
 const KEYS = [
   'title', 'text', 'step1', 'step2', 'step3', 'token', 'check', 'checked',
   'status.running', 'status.conflict', 'status.badToken', 'status.offline', 'status.off',
-  'howToPay', 'howToPayHint', 'reminder16', 'links', 'linkedBy.phone', 'linkedBy.contract', 'noLinks', 'unlink', 'unlinkConfirm', 'unlinked',
+  'howToPay', 'howToPayHint', 'reminder16', 'links', 'sameToken', 'noLinks', 'unlink', 'unlinkConfirm', 'unlinked',
 ];
 
 test('every notify.pb.* key exists in hy and en', async () => {

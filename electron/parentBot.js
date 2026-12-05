@@ -2,11 +2,6 @@
 // no network. handle() returns the replies, the caller sends them after the commit.
 const { normalizePhone, money, monthName, partLabel, receiptNo, BUTTONS, T } = require('./parentBotText');
 
-const WRONG_LIMIT = 5;
-const LOCK_MS = 10 * 60000;
-const HOUR_MS = 60 * 60000;
-const GLOBAL_LIMIT = 30;
-
 // Students a parent may be linked to (same filter as remindOverdue).
 const ACTIVE = `status = 'active'`;
 
@@ -36,16 +31,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     return reply(chatId, T(lang, 'contactClub', { phone: phone ? `${lang === 'en' ? ': ' : '՝ '}${phone}` : '' }), 'contact');
   };
 
-  // One alert per staff chat that is switched on; skipped when the staff bot is off.
-  function alertStaff(text) {
-    const tg = (getNotify ? getNotify() : null)?.telegram || {};
-    if (!tg.enabled) return;
-    for (const c of (tg.chats || []).filter((x) => x.on !== false)) {
-      run(`INSERT INTO outbox (channel, recipient, body, kind, created_by) VALUES ('telegram', :recipient, :body, 'parent-bot', 'FC Manager')`, { recipient: String(c.id), body: text });
-    }
-  }
-
-  const activeStudents = () => all(`SELECT id, first_name, last_name, birth_date, parent_phone, contract_no FROM students WHERE ${ACTIVE} ORDER BY id`);
+  const activeStudents = () => all(`SELECT id, first_name, last_name, birth_date, parent_phone FROM students WHERE ${ACTIVE} ORDER BY id`);
 
   const linkedStudent = (chatId) => one('SELECT student_id FROM parent_chats WHERE chat_id = :chatId', { chatId })?.student_id ?? null;
 
@@ -58,7 +44,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
 
   function link(state, studentId, by, phone) {
     run('INSERT INTO parent_chats (chat_id, student_id, linked_by, phone) VALUES (:chatId, :studentId, :by, :phone)', { chatId: state.chat_id, studentId, by, phone: phone || null });
-    saveState({ ...state, awaiting: null, candidates: null, wrong: 0, locked_until: null });
+    saveState({ ...state, awaiting: null, candidates: null });
     return reply(state.chat_id, T(state.lang, 'linked', { names: namesOf(studentId) }), 'main');
   }
 
@@ -83,51 +69,22 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const family = new Set([first.id, ...relatedOf(first.id).map((r) => r.id)]);
     if (matches.every((s) => family.has(s.id))) return link(state, first.id, 'phone', phone);
     const candidates = candidatesFor(matches);
-    saveState({ ...state, awaiting: 'pick', candidates });
+    // The shared phone is kept with the candidates: the pick step checks it still belongs to the chosen child.
+    saveState({ ...state, awaiting: 'pick', candidates: { phone, list: candidates } });
     return reply(state.chat_id, T(lang, 'pick'), { pick: candidates.map((c) => c.label) });
   }
 
   function byPick(state, text) {
-    const hit = (state.candidates || []).find((c) => c.label === text);
+    const { phone, list = [] } = state.candidates || {};
+    const hit = list.find((c) => c.label === text);
     const student = hit && one(`SELECT id, parent_phone FROM students WHERE id = :id AND ${ACTIVE}`, { id: hit.id });
-    if (!student) return reply(state.chat_id, T(state.lang, 'pick'), { pick: (state.candidates || []).map((c) => c.label) });
-    return link(state, student.id, 'phone', normalizePhone(student.parent_phone));
-  }
-
-  function guard() {
-    try { return JSON.parse(setting('parent_bot_guard')) || {}; } catch { return {}; }
-  }
-
-  // Counts a wrong number; true when this one tipped the whole club into a 1-hour pause.
-  function recordMiss(now) {
-    const g = guard();
-    const misses = (g.misses || []).filter((t) => t > now.getTime() - HOUR_MS);
-    misses.push(now.getTime());
-    const pause = misses.length > GLOBAL_LIMIT;
-    setSetting('parent_bot_guard', JSON.stringify({ misses, pausedUntil: pause ? now.getTime() + HOUR_MS : g.pausedUntil || null }));
-    return pause;
-  }
-
-  function byContract(state, text, now) {
-    const lang = state.lang;
-    const club = () => contactClub(state.chat_id, lang);
-    if ((state.locked_until && Date.parse(state.locked_until) > now.getTime()) || (guard().pausedUntil || 0) > now.getTime()) return club();
-    const wanted = text.trim().toLowerCase();
-    const hits = wanted ? activeStudents().filter((s) => String(s.contract_no || '').trim().toLowerCase() === wanted) : [];
-    // Wrong, ambiguous (two students share the number) and «already linked elsewhere» all take this same path,
-    // so the answer, the awaiting state and the lock timing never reveal which one it was.
-    const taken = hits.length === 1 && one(`SELECT 1 AS x FROM parent_chats WHERE student_id = :id AND linked_by = 'contract'`, { id: hits[0].id });
-    if (hits.length !== 1 || taken) {
-      const wrong = state.wrong + 1;
-      const lock = wrong >= WRONG_LIMIT;
-      saveState({ ...state, wrong: lock ? 0 : wrong, locked_until: lock ? new Date(now.getTime() + LOCK_MS).toISOString() : state.locked_until });
-      // Counting the try bounds these alerts to 5 per chat per lock period.
-      if (taken) alertStaff(`⚠ Ծնողների բոտ․ ${hits[0].first_name} ${hits[0].last_name}-ի պայմանագրի համարով փորձ՝ արդեն կապված է մեկ այլ զրույց։`);
-      if (recordMiss(now)) alertStaff('⚠ Ծնողների բոտ․ պայմանագրի համարների շատ սխալ փորձեր։ Պայմանագրով կապումը դադարեցված է 1 ժամով։');
-      return club();
+    if (!student) return reply(state.chat_id, T(state.lang, 'pick'), { pick: list.map((c) => c.label) });
+    // The club may have changed the phone since the share; then this chat has no claim on the child any more.
+    if (!phone || normalizePhone(student.parent_phone) !== phone) {
+      saveState({ ...state, awaiting: null, candidates: null });
+      return contactClub(state.chat_id, state.lang);
     }
-    const s = hits[0];
-    return link(state, s.id, 'contract', null);
+    return link(state, student.id, 'phone', phone);
   }
 
   // The linked student and everyone connected to them, active only. A deleted student leaves no row, so the chat is unlinked.
@@ -183,6 +140,8 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const { chat_id: chatId, lang } = state;
     const b = BUTTONS[lang];
     const students = studentsOf(chatId);
+    // Linked but the child is no longer active: never «no debt» or silence.
+    if (!students.length) return [{ ...contactClub(chatId, lang), keyboard: 'main' }];
     if (text === b.debts) {
       const texts = students.map((s) => debtText(s.id, lang, localToday(now))).filter(Boolean);
       return (texts.length ? texts : [T(lang, 'noDebt')]).map((t) => reply(chatId, t, 'main'));
@@ -202,20 +161,15 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
       return [reply(chatId, T(lang, 'linked', { names: namesOf(studentId) }), 'main')];
     }
     if ([b.debts, b.last, b.howToPay, b.contact].includes(text)) return infoButton(state, text, now);
-    // Contact, the contract button, a number, /start: this chat keeps its child.
+    // Contact, a number, /start: this chat keeps its child.
     return [reply(chatId, T(state.lang, 'alreadyLinked'), 'main')];
   }
 
-  function unlinkedChat(state, message, now) {
+  function unlinkedChat(state, message) {
     const chatId = state.chat_id;
     const text = String(message.text || '').trim();
     if (message.contact) return [byPhone(state, message.contact, message.from?.id)];
-    if (text === BUTTONS.hy.contract || text === BUTTONS.en.contract) {
-      saveState({ ...state, awaiting: 'contract', candidates: null });
-      return [reply(chatId, T(state.lang, 'askContract'), 'contact')];
-    }
     if (state.awaiting === 'pick') return [byPick(state, text)];
-    if (state.awaiting === 'contract' && text && !text.startsWith('/')) return [byContract(state, text, now)];
     return [reply(chatId, T(state.lang, 'welcome', { club: setting('club_name') || 'FC Manager' }), 'link')];
   }
 
@@ -223,7 +177,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const chatId = String(message.chat.id);
     const state = getState(chatId);
     const studentId = linkedStudent(chatId);
-    return studentId ? linkedChat(state, studentId, message, now) : unlinkedChat(state, message, now);
+    return studentId ? linkedChat(state, studentId, message, now) : unlinkedChat(state, message);
   }
 
   // One update = one transaction: the changes and the stored update_id commit together, or neither does.
@@ -295,7 +249,7 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
   // Linked chats for the settings screen (staff see the full name).
   const links = () =>
     all(
-      `SELECT c.chat_id, c.student_id, s.first_name, s.last_name, c.linked_by, c.phone, c.created_at
+      `SELECT c.chat_id, c.student_id, s.first_name, s.last_name, c.linked_by, c.created_at
        FROM parent_chats c JOIN students s ON s.id = c.student_id ORDER BY c.created_at DESC, c.chat_id`
     );
 
@@ -304,7 +258,9 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const id = String(chatId);
     const row = one('SELECT c.student_id, s.first_name, s.last_name FROM parent_chats c JOIN students s ON s.id = c.student_id WHERE c.chat_id = :id', { id });
     run('DELETE FROM parent_chats WHERE chat_id = :id', { id });
-    run('UPDATE parent_bot_state SET awaiting = NULL, candidates = NULL, wrong = 0 WHERE chat_id = :id', { id });
+    run('UPDATE parent_bot_state SET awaiting = NULL, candidates = NULL WHERE chat_id = :id', { id });
+    // A reminder still waiting for this chat must not reach a parent who was just unlinked.
+    run(`UPDATE outbox SET status = 'failed', error = 'unlinked' WHERE channel = 'telegram-parent' AND recipient = :id AND status = 'pending'`, { id });
     return row || null;
   }
 

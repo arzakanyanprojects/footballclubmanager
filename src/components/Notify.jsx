@@ -58,7 +58,11 @@ export function NotifySettings() {
     setF((x) => (b ? { ...x, [a]: { ...x[a], [b]: value } } : { ...x, [a]: value }));
   };
   const save = async (quiet) => {
+    // The parents' bot must not use the staff bot's token (two readers would fight over its messages).
+    const same = (f.parentBot?.token || '').trim() && f.parentBot.token.trim() === (f.telegram?.token || '').trim();
+    if (same) throw Object.assign(new Error('PB_SAME_TOKEN'), { code: 'PB_SAME_TOKEN', detail: t('notify.pb.sameToken') });
     const s = await window.fc.notify.set(f);
+    if (s.error === 'SAME_TOKEN') throw Object.assign(new Error('PB_SAME_TOKEN'), { code: 'PB_SAME_TOKEN', detail: t('notify.pb.sameToken') });
     setState(s);
     setF(s.config);
     if (!quiet) toast.success(t('common.saved'));
@@ -82,7 +86,7 @@ export function NotifySettings() {
           <Button size="sm" onClick={() => setF(state.config)}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" variant="primary" icon={Save} onClick={() => save()}>
+          <Button size="sm" variant="primary" icon={Save} onClick={() => act(() => save())}>
             {t('common.save')}
           </Button>
         </div>
@@ -319,8 +323,12 @@ function ParentBotCard({ pb, set, save, act, canEdit }) {
     const id = setInterval(refreshStatus, 5000);
     return () => clearInterval(id);
   }, []);
+  // Same 5 s tick as the status: a parent who links just now appears without reopening the tab.
   useEffect(() => {
-    if (canEdit) refreshLinks();
+    if (!canEdit) return undefined;
+    refreshLinks();
+    const id = setInterval(refreshLinks, 5000);
+    return () => clearInterval(id);
   }, [canEdit]);
 
   const saveAndRefresh = async () => {
@@ -332,7 +340,12 @@ function ParentBotCard({ pb, set, save, act, canEdit }) {
     act(async () => {
       await save(true);
       const r = await window.fc.notify.parentBotCheck();
-      if (!r.ok) throw Object.assign(new Error('SEND_FAILED'), { detail: r.error, showDetail: true });
+      if (!r.ok) {
+        // A wrong token and no internet get their own words; anything else keeps the technical text.
+        const own = { badToken: 'notify.pb.status.badToken', offline: 'notify.pb.status.offline' }[r.reason];
+        if (own) throw Object.assign(new Error('PB_CHECK'), { code: 'PB_CHECK', detail: t(own) });
+        throw Object.assign(new Error('SEND_FAILED'), { detail: r.error, showDetail: true });
+      }
       setUsername(r.username || '');
       toast.success(t('notify.pb.checked', { name: r.username || '' }));
       // The poller may have been restarted by this check; give it a moment to report.
@@ -394,7 +407,7 @@ function ParentBotCard({ pb, set, save, act, canEdit }) {
           {(links || []).map((row) => (
             <div key={row.chat_id} className="row small">
               <span className="grow">
-                {row.first_name} {row.last_name} <span className="muted">· {t(`notify.pb.linkedBy.${row.linked_by}`)} · {fmtDateTime(row.created_at)}</span>
+                {row.first_name} {row.last_name} <span className="muted">· {fmtDateTime(row.created_at)}</span>
               </span>
               <Button size="sm" variant="ghost" onClick={() => unlink(row)}>
                 {t('notify.pb.unlink')}

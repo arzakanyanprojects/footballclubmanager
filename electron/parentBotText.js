@@ -34,7 +34,6 @@ function receiptNo(s) {
 const BUTTONS = {
   hy: {
     share: '📱 Կիսվել հեռախոսահամարով',
-    contract: '📄 Մուտքագրել պայմանագրի №',
     debts: '💳 Պարտքեր',
     last: '🧾 Վերջին վճարում',
     howToPay: 'ℹ️ Ինչպես վճարել',
@@ -43,7 +42,6 @@ const BUTTONS = {
   },
   en: {
     share: '📱 Share my phone number',
-    contract: '📄 Enter contract number',
     debts: '💳 Debts',
     last: '🧾 Last payment',
     howToPay: 'ℹ️ How to pay',
@@ -55,8 +53,7 @@ const BUTTONS = {
 // {name} placeholders are filled by T(); {phone} already carries its own separator (or is empty).
 const MESSAGES = {
   hy: {
-    welcome: 'Բարի գալուստ, {club}։\nԱյս բոտը ցույց է տալիս միայն երեխայի անունը, պարտքերը և վճարումները։',
-    askContract: 'Մուտքագրեք պայմանագրի համարը։',
+    welcome: 'Բարի գալուստ, {club}։\nԱյս բոտը ցույց է տալիս միայն երեխայի անունը, պարտքերը և վճարումները։\nԵրեխային կապելու համար սեղմեք «📱 Կիսվել հեռախոսահամարով»։',
     contactClub: 'Խնդրում ենք կապվել ակումբի հետ{phone}',
     alreadyLinked: 'Այս զրույցն արդեն կապված է։',
     linked: 'Կապված է՝ {names}',
@@ -67,11 +64,10 @@ const MESSAGES = {
     noPayments: 'Վճարումներ դեռ չկան։',
     reminderHead: 'Հիշեցում․ {name}-ի պարտքը՝',
     howToPayEmpty: 'Վճարման մասին տվյալները դեռ նշված չեն։ Կապվեք ակումբի հետ։',
-    notLinked: 'Նախ կապեք երեխային՝ հեռախոսահամարով կամ պայմանագրի համարով։',
+    notLinked: 'Նախ կապեք երեխային՝ հեռախոսահամարով։',
   },
   en: {
-    welcome: 'Welcome to {club}.\nThis bot shows only your child\'s first name, debts and payments.',
-    askContract: 'Enter the contract number.',
+    welcome: 'Welcome to {club}.\nThis bot shows only your child\'s first name, debts and payments.\nTo link your child, press “📱 Share my phone number”.',
     contactClub: 'Please contact the club{phone}',
     alreadyLinked: 'This chat is already linked.',
     linked: 'Linked: {names}',
@@ -82,13 +78,20 @@ const MESSAGES = {
     noPayments: 'No payments yet.',
     reminderHead: 'Reminder: {name}\'s debt:',
     howToPayEmpty: 'Payment details are not set yet. Please contact the club.',
-    notLinked: 'First link your child by phone number or contract number.',
+    notLinked: 'First link your child by phone number.',
   },
 };
+
+// Telegram refuses a message over 4096 characters; cut well below that and say so with an ellipsis.
+const TG_LIMIT = 4000;
+function clip(text) {
+  const s = String(text ?? '');
+  return s.length <= TG_LIMIT ? s : `${s.slice(0, TG_LIMIT - 1)}…`;
+}
 
 function T(lang, key, vars = {}) {
   const table = MESSAGES[lang] || MESSAGES.hy;
   return String(table[key] ?? MESSAGES.hy[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? '' : String(vars[k])));
 }
 
-module.exports = { HY_MONTHS, EN_MONTHS, normalizePhone, money, monthName, partLabel, receiptNo, BUTTONS, MESSAGES, T };
+module.exports = { HY_MONTHS, EN_MONTHS, normalizePhone, money, monthName, partLabel, receiptNo, BUTTONS, MESSAGES, T, clip };
