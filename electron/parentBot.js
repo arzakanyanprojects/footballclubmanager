@@ -169,7 +169,10 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     const chatId = state.chat_id;
     const text = String(message.text || '').trim();
     if (message.contact) return [byPhone(state, message.contact, message.from?.id)];
-    if (state.awaiting === 'pick') return [byPick(state, text)];
+    // Old pick rows (an array, no phone) cannot be checked any more: start again from the welcome.
+    const pickOk = Array.isArray(state.candidates?.list) && state.candidates.phone;
+    if (state.awaiting === 'pick' && pickOk) return [byPick(state, text)];
+    if (state.awaiting === 'pick') saveState({ ...state, awaiting: null, candidates: null });
     return [reply(chatId, T(state.lang, 'welcome', { club: setting('club_name') || 'FC Manager' }), 'link')];
   }
 

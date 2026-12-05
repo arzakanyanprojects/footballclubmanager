@@ -3401,6 +3401,10 @@ function createService(db, { onWrite, getNotify } = {}) {
   const outbox = {
     pending: () => all(`SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT 20`),
     sent: (id) => run(`UPDATE outbox SET status = 'sent', sent_at = datetime('now', 'localtime'), error = NULL WHERE id = :id`, { id }),
+    // One try for a parents' reminder: take the row (only while still pending) and mark it before sending.
+    claim: (id) => run(`UPDATE outbox SET status = 'failed', error = 'interrupted', attempts = attempts + 1 WHERE id = :id AND status = 'pending'`, { id }).changes > 0,
+    // The send surely never left this PC (no network): give the try back.
+    requeue: (id) => run(`UPDATE outbox SET status = 'pending', error = NULL, attempts = MAX(attempts - 1, 0) WHERE id = :id AND status = 'failed' AND error = 'interrupted'`, { id }),
     failed: (id, error, final) =>
       run(`UPDATE outbox SET attempts = attempts + 1, error = :error, status = CASE WHEN :final = 1 THEN 'failed' ELSE status END WHERE id = :id`, {
         id,

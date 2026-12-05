@@ -246,6 +246,88 @@ test('an over-long reminder is cut before it goes to Telegram', async () => {
   assert.equal(text.length, 4000);
 });
 
+// ---- round 3
+const dnsError = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.telegram.org'), { code: 'ENOTFOUND' }) });
+
+test('no internet: the reminder goes back to pending and the batch stops', async () => {
+  const { service, db } = setup();
+  const a = reminderRow(db);
+  const b = reminderRow(db);
+  let n = 0;
+  await withFetch(async () => { n++; throw dnsError(); }, async () => {
+    const w = realWorker(service, PB_CFG);
+    await w.sendNow();
+    w.stop();
+  });
+  assert.equal(n, 1); // stopped after the first
+  assert.deepEqual({ ...rowOf(db, a) }, { status: 'pending', error: null, attempts: 0 });
+  assert.equal(rowOf(db, b).status, 'pending');
+  // Internet is back: it goes out.
+  await withFetch(okFetch, async () => {
+    const w = realWorker(service, PB_CFG);
+    await w.sendNow();
+    w.stop();
+  });
+  assert.equal(rowOf(db, a).status, 'sent');
+  assert.equal(rowOf(db, b).status, 'sent');
+});
+
+test('a timeout or HTTP error may have reached Telegram: stays failed', async () => {
+  const { service, db } = setup();
+  const a = reminderRow(db);
+  await withFetch(async () => { throw Object.assign(new Error('The operation was aborted'), { name: 'TimeoutError' }); }, async () => {
+    const w = realWorker(service, PB_CFG);
+    await w.sendNow();
+    w.stop();
+  });
+  assert.equal(rowOf(db, a).status, 'failed');
+  const b = reminderRow(db);
+  await withFetch(async () => ({ status: 500, json: async () => ({ ok: false, description: 'oops' }) }), async () => {
+    const w = realWorker(service, PB_CFG);
+    await w.sendNow();
+    w.stop();
+  });
+  assert.equal(rowOf(db, b).status, 'failed');
+});
+
+test('a row unlinked after it was listed is never sent', async () => {
+  const { service, db } = setup();
+  const id = reminderRow(db);
+  assert.equal(service.outbox.pending().length, 1);
+  db.prepare(`UPDATE outbox SET status = 'failed', error = 'unlinked' WHERE id = ?`).run(id);
+  assert.equal(service.outbox.claim(id), false);
+  assert.equal(rowOf(db, id).error, 'unlinked');
+});
+
+test('old pick state (array shape) restarts from the welcome', () => {
+  const { db, add, handle } = setup();
+  add('Արամ', '091 23 45 67');
+  db.prepare(`INSERT INTO parent_bot_state (chat_id, lang, awaiting, candidates, wrong) VALUES ('1', 'hy', 'pick', '[{"id":1,"label":"Արամ"}]', 0)`).run();
+  const r = handle(msg(1, 'Արամ')).replies[0];
+  assert.equal(r.keyboard, 'link');
+  assert.equal(db.prepare("SELECT awaiting FROM parent_bot_state WHERE chat_id = '1'").get().awaiting, null);
+});
+
+test('a 404 (malformed token) is a bad token for Check and for the poller', async () => {
+  const r404 = async () => ({ status: 404, json: async () => ({ ok: false, error_code: 404 }) });
+  assert.equal((await checkParentBot(r404, 'T')).reason, 'badToken');
+  const bot = startParentBot({
+    getConfig: () => ({ parentBot: { enabled: true, token: 'T' } }),
+    getService: () => ({ parentBot: { lastUpdateId: () => 0 } }),
+    fetchImpl: r404,
+    logger: { error() {} },
+  });
+  const end = Date.now() + 1500;
+  while (bot.status().state !== 'badToken' && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(bot.status().state, 'badToken');
+  bot.stop();
+});
+
+test('the outbox label for parent reminders exists in both languages', async () => {
+  const { dictionaries } = await import('../electron/locales.mjs');
+  for (const lang of ['hy', 'en']) assert.ok(dictionaries[lang]['notify.kind_reminder-tg'], lang);
+});
+
 // ---- 6. reminders: month remembered, backups told
 test('queued reminders are remembered in the config state and announce a change', async (t) => {
   const { service, db, add, handle } = setup();

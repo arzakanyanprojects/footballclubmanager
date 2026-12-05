@@ -119,7 +119,7 @@ function startParentBot({ getConfig, getService, fetchImpl = fetch, logger, onHa
           await sleep(conflictRetryMs); // stop() wakes this wait; badToken below still ends the loop
           continue;
         }
-        if (code === 401) { state = 'badToken'; error = 'bad token'; return; }
+        if (code === 401 || code === 404) { state = 'badToken'; error = 'bad token'; return; }
         if (code !== 200 || !r.data?.ok) throw new Error(`getUpdates ${code}`);
         state = 'running';
         error = undefined;
@@ -164,7 +164,7 @@ async function checkParentBot(fetchImpl, token) {
   } catch (err) {
     return { ok: false, reason: 'offline', error: String(err.message || err) };
   }
-  if (codeOf(r) === 401) return { ok: false, reason: 'badToken' };
+  if (codeOf(r) === 401 || codeOf(r) === 404) return { ok: false, reason: 'badToken' };
   if (codeOf(r) !== 200 || !r.data?.ok) return { ok: false, reason: 'failed', error: `getMe ${codeOf(r)}` };
   return { ok: true, username: r.data.result?.username };
 }

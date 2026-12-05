@@ -20,6 +20,8 @@ async function runWorker(cfg) {
     automations: { tick() {} },
     outbox: {
       pending: () => [{ id: 7, channel: 'telegram-parent', recipient: '123', body: 'hi', attempts: 0 }],
+      claim: (id) => (calls.failed.push([id, 'interrupted', true]), true),
+      requeue() {},
       sent: (id) => calls.sent.push(id),
       failed: (id, msg, final) => calls.failed.push([id, msg, final]),
     },

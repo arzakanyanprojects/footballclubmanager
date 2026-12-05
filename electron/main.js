@@ -850,7 +850,9 @@ function registerIpc() {
   handle('notify:set', (_e, patch) => {
     if (config.mode !== 'host') return notifyState();
     const before = notifyCfg();
-    const next = notify.merge(before, patch);
+    // The scheduler's progress (state) belongs to the worker: a stale copy from the card must not overwrite it.
+    const { state: _ignored, ...settingsPatch } = patch || {};
+    const next = notify.merge(before, settingsPatch);
     // Switching on monthly summaries / automatic reminders starts with next month, not right away.
     const month = new Date().toISOString().slice(0, 7);
     if (next.monthly.enabled && !before.monthly.enabled) next.state = { ...next.state, monthly: month };

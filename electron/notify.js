@@ -84,6 +84,12 @@ const sendParentTelegram = (cfg, { chatId, text, reply_markup }) => {
   });
 };
 
+// Errors raised before any request left this PC (DNS / connect failures); a timeout or HTTP answer is not one.
+const NEVER_SENT = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/;
+function neverSent(err) {
+  return NEVER_SENT.test(`${err?.cause?.code || ''} ${err?.code || ''} ${err?.cause?.message || ''} ${err?.message || ''}`);
+}
+
 // First month the day-16 reminder may fire: this month if the 16th 12:00 is still ahead, else next.
 function reminderFrom(now) {
   const late = now.getDate() > 16 || (now.getDate() === 16 && now.getHours() >= 12);
@@ -121,10 +127,12 @@ function startWorker({ getConfig, saveState, getService, getAttachment, onChange
           // A parent's reminder gets exactly one try: it is marked failed BEFORE the send, so a power cut in
           // the middle can never turn into a second message. Staff can resend it with «retry».
           if (m.channel === 'telegram-parent') {
-            service.outbox.failed(m.id, 'interrupted', true);
+            if (!service.outbox.claim(m.id)) continue; // unlinked (or taken) meanwhile: never send it
             try {
               await sendParentTelegram(cfg, { chatId: m.recipient, text: m.body });
             } catch (err) {
+              // No network after a power cut: nothing reached Telegram, so try again next round.
+              if (neverSent(err)) { service.outbox.requeue(m.id); break; }
               service.outbox.failed(m.id, err.message, true);
               continue;
             }

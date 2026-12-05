@@ -155,8 +155,7 @@ export function NotifySettings() {
                     icon={Search}
                     disabled={!tg.token}
                     onClick={async () => {
-                      await save(true);
-                      const found = await act(async () => ok(await window.fc.notify.findChats()));
+                      const found = await act(async () => (await save(true), ok(await window.fc.notify.findChats())));
                       if (!found) return;
                       const known = new Map((tg.chats || []).map((c) => [c.id, c]));
                       for (const c of found) if (!known.has(c.id)) known.set(c.id, { ...c, on: true });
