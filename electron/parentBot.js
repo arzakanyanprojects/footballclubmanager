@@ -277,7 +277,22 @@ function createParentBot({ db, all, one, run, relatedOf, getNotify }) {
     }
   }
 
-  return { handle, studentsOf, debtText, lastPaymentText, queueReminders };
+  const lastUpdateId = () => Number(setting('parent_bot_update_id') || 0);
+  const langOf = (chatId) => getState(String(chatId)).lang;
+
+  // Moves past an update that keeps failing, so one bad message cannot stall the bot. Never moves back.
+  function skipUpdate(id) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (id > lastUpdateId()) setSetting('parent_bot_update_id', id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return { handle, studentsOf, debtText, lastPaymentText, queueReminders, lastUpdateId, langOf, skipUpdate };
 }
 
 module.exports = { createParentBot };

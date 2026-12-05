@@ -6,6 +6,7 @@ const { openDatabase, checkIntegrity } = require('./db');
 const runMarker = require('./runMarker');
 const { createService, DEFAULT_TEMPLATES } = require('./service');
 const notify = require('./notify');
+const { startParentBot, checkParentBot } = require('./parentBotPoller');
 const network = require('./network');
 const firewall = require('./firewall');
 const PizZip = require('pizzip');
@@ -53,6 +54,8 @@ let cloudTimer = null;
 let cloudFirstTimer = null;
 let backups = null; // power-safe backups (host only)
 let notifier = null;
+let parentBotPoller = null;
+let parentBotOnWrite = null;
 let hostClubName = ''; // client: the club name the main computer reported (monitoring only)
 let startInfo = { startedAt: Date.now(), lastStop: null }; // for the monitoring status (kept even when the notice is dismissed)
 // Error reporting to the monitoring server (off while the server address is empty). Fully isolated: see telemetry/runtime.js.
@@ -174,6 +177,8 @@ function stopBackend() {
   backups = null;
   notifier?.stop();
   notifier = null;
+  parentBotPoller?.stop();
+  parentBotPoller = null;
   host?.close();
   host = null;
   remote?.stop();
@@ -183,6 +188,20 @@ function stopBackend() {
   } catch {}
   db = null;
   service = null;
+}
+
+// The parents' bot reads messages on the host only, with a working database and the switch on.
+function restartParentBot() {
+  parentBotPoller?.stop();
+  parentBotPoller = null;
+  const p = notifyCfg().parentBot || {};
+  if (config.mode !== 'host' || !db || dbDamaged || !service || !p.enabled || !p.token) return;
+  parentBotPoller = startParentBot({
+    getConfig: notifyCfg,
+    getService: () => service,
+    logger,
+    onHandled: () => parentBotOnWrite?.(),
+  });
 }
 
 async function startBackend() {
@@ -206,16 +225,15 @@ async function startBackend() {
       }
     }
     backups = createBackups({ getDb: () => db, dir: backupDir(), blocked: () => dbDamaged });
-    service = createService(db, {
-      onWrite: () => {
-        dataVersion++;
-        backups?.markChanged();
-        copies?.markChanged();
-        notifyChanged();
-        notifier?.sendNow(); // receipts / alerts go out right away
-      },
-      getNotify: notifyCfg,
-    });
+    const onWrite = () => {
+      dataVersion++;
+      backups?.markChanged();
+      copies?.markChanged();
+      notifyChanged();
+      notifier?.sendNow(); // receipts / alerts go out right away
+    };
+    service = createService(db, { onWrite, getNotify: notifyCfg });
+    parentBotOnWrite = onWrite; // the parents' bot writes the database outside the RPC path
     notifier = notify.startWorker({
       getConfig: notifyCfg,
       getService: () => service,
@@ -225,6 +243,7 @@ async function startBackend() {
         saveConfig();
       },
     });
+    restartParentBot();
     // Once: the automations that were switches in Ծանուցումներ become rules (Settings → Ավտոմատացումներ).
     if (!config.notify?.automationsMigrated) {
       try {
@@ -840,6 +859,7 @@ function registerIpc() {
     if (patch?.telegram?.chats) next.telegram.chats = patch.telegram.chats; // lists are replaced, not merged
     config.notify = next;
     saveConfig();
+    if (before.parentBot.enabled !== next.parentBot.enabled || before.parentBot.token !== next.parentBot.token) restartParentBot();
     return notifyState();
   });
   const attempt = async (fn) => {
@@ -867,6 +887,11 @@ function registerIpc() {
       return chats.length;
     })
   );
+  handle('notify:parentBotStatus', () => (parentBotPoller ? parentBotPoller.status() : { state: 'off' }));
+  handle('notify:parentBotCheck', async () => {
+    const r = await attempt(() => checkParentBot(fetch, notifyCfg().parentBot?.token));
+    return r.ok ? r.result : { ok: false, error: r.detail };
+  });
   handle('notify:findChats', () => attempt(() => notify.findChats(notifyCfg())));
   handle('notify:run', (_e, kind) =>
     attempt(() => {
