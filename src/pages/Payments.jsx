@@ -1012,7 +1012,9 @@ function EditChargeModal({ charge, onClose, onPrint }) {
     method: charge.method || PAYMENT_METHODS[0],
     period: charge.period || '',
     absence: charge.absence_from ? { from: charge.absence_from, to: charge.absence_to } : null,
+    hdmReceipt: charge.hdm_receipt || '',
   });
+  const canReceipt = auth.can('payments.take') || auth.can('payments.hdm');
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
 
   // The student's other monthly fees, so months already paid can't be picked.
@@ -1027,8 +1029,10 @@ function EditChargeModal({ charge, onClose, onPrint }) {
   };
 
   const save = async () => {
-    const { absence, ...rest } = f;
-    if (await act(() => rpc('charges.update', { id: charge.id, version: charge.version, ...rest, absenceFrom: absence?.from ?? null, absenceTo: absence?.to ?? null }), t('common.saved'))) onClose();
+    const { absence, hdmReceipt, ...rest } = f;
+    // The receipt number goes only when it was changed (it needs its own permission).
+    const receipt = hdmReceipt.trim() !== (charge.hdm_receipt || '') ? { hdmReceipt: hdmReceipt.trim() } : {};
+    if (await act(() => rpc('charges.update', { id: charge.id, version: charge.version, ...rest, ...receipt, absenceFrom: absence?.from ?? null, absenceTo: absence?.to ?? null }), t('common.saved'))) onClose();
   };
   const run = async (fn, text) => {
     if (await act(fn, text)) onClose();
@@ -1067,7 +1071,8 @@ function EditChargeModal({ charge, onClose, onPrint }) {
                 {t('hdm.printNow')}
               </Button>
             )}
-            {charge.status === 'paid' && hdm.device && charge.hdm_receipt && auth.can('payments.hdmReturn') && (
+            {/* Only a receipt with its register number (printed here): a typed one (ՀԾ) is returned from ՀԾ. */}
+            {charge.status === 'paid' && hdm.device && charge.hdm_receipt && (charge.hdm_crn || charge.hdm_fiscal || charge.hdm_code) && auth.can('payments.hdmReturn') && (
               <Button
                 icon={Undo2}
                 onClick={async () => {
@@ -1152,6 +1157,12 @@ function EditChargeModal({ charge, onClose, onPrint }) {
           {charge.status === 'paid' && (
             <Field label={t('payments.paidAt')}>
               <input className="input" type="date" value={f.paidAt} disabled={!auth.can('payments.past')} onChange={set('paidAt')} />
+            </Field>
+          )}
+          {charge.status === 'paid' && (
+            <Field label={t('payments.hdmReceipt')} hint={t('payments.hdmReceiptHint')} className="span-2">
+              {/* A receipt printed by this program can't be changed here: it is undone by a return. */}
+              <input className="input" inputMode="numeric" maxLength={30} value={f.hdmReceipt} disabled={!canReceipt || !!(charge.hdm_crn || charge.hdm_fiscal || charge.hdm_code)} onChange={set('hdmReceipt')} />
             </Field>
           )}
           {(auth.can('payments.waive') || f.absence) && (

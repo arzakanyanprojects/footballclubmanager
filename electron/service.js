@@ -2356,6 +2356,27 @@ function createService(db, { onWrite, getNotify } = {}) {
           }
         }
       }
+      // The ՀԴՄ receipt number typed by hand: a receipt printed from another program (ՀԾ) or a corrected number.
+      // Only for a paid payment. Emptied → the payment has no receipt (it can be printed again).
+      // A receipt this program printed (it has the register / fiscal number) can't be changed or emptied: that
+      // would allow a second fiscal receipt for the payment, or a return of the wrong receipt. It is undone by a return.
+      if (p.hdmReceipt !== undefined && c.status === 'paid') {
+        const receipt = String(p.hdmReceipt ?? '').trim().slice(0, 30) || null;
+        if (receipt !== (c.hdm_receipt || null)) {
+          if (c.hdm_crn || c.hdm_fiscal || c.hdm_code) throw new AppError('HDM_RECEIPT_PRINTED');
+          if (receipt) {
+            // No date of its own: reports put it on the payment's day (as ՀԾ does), not on the day it was typed.
+            run('UPDATE charges SET hdm_receipt = :receipt WHERE id = :id', { id: p.id, receipt });
+          } else {
+            run(
+              `UPDATE charges SET hdm_receipt = NULL, hdm_crn = NULL, hdm_fiscal = NULL, hdm_at = NULL,
+                      hdm_code = NULL, hdm_name = NULL, hdm_unit = NULL, hdm_full = NULL WHERE id = :id`,
+              { id: p.id }
+            );
+          }
+          log(ctx, 'charge.hdm', `№ ${receipt || '—'}`, c.student_id, { ...chargeMeta(p.id), receipt, before: { receipt: c.hdm_receipt || null }, manual: true });
+        }
+      }
       log(ctx, 'charge.updated', `${studentName(c.student_id)} — ${amount}`, c.student_id, { ...chargeMeta(p.id), before: { amount: c.amount, method: c.method, paidAt: c.paid_at, period: c.period } });
       return true;
     },

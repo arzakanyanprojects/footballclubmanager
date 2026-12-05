@@ -247,10 +247,17 @@ function createAuth({ all, one, run, AppError, log }) {
     'charges.list': 'payments.view',
     'charges.create': (p) => (p.paid ? ['payments.take', ...past(otherDay(p.paidAt))] : ['payments.charge']),
     'charges.update': (p) => {
-      const c = one('SELECT status, paid_at, amount, absence_from, absence_to FROM charges WHERE id = :id', { id: p.id }) || {};
+      const c = one('SELECT status, paid_at, amount, absence_from, absence_to, hdm_receipt FROM charges WHERE id = :id', { id: p.id }) || {};
       const absence = p.absenceFrom !== undefined && ((p.absenceFrom || null) !== (c.absence_from || null) || (p.absenceTo || null) !== (c.absence_to || null));
       const moved = c.status === 'paid' && p.paidAt && String(p.paidAt).slice(0, 10) !== String(c.paid_at || '').slice(0, 10);
-      return ['payments.edit', ...past(isPast(c) || (moved && otherDay(p.paidAt))), ...(absence ? ['payments.waive'] : [])];
+      // A receipt number typed by hand: as for saving a printed receipt's number.
+      const receipt = p.hdmReceipt !== undefined && (String(p.hdmReceipt ?? '').trim() || null) !== (c.hdm_receipt || null);
+      return [
+        'payments.edit',
+        ...past(isPast(c) || (moved && otherDay(p.paidAt))),
+        ...(absence ? ['payments.waive'] : []),
+        ...(receipt ? [['payments.take', 'payments.hdm']] : []),
+      ];
     },
     'charges.markPaid': (p) => {
       const amounts = p.amounts || {};
