@@ -13,6 +13,7 @@ class AppError extends Error {
 }
 const { createLocks, mondayOf } = require('./locks');
 const { createAutomations } = require('./automations');
+const { createParentBot } = require('./parentBot');
 
 // Email texts parents get (editable in Settings → Notifications). {placeholders} are filled in.
 const DEFAULT_TEMPLATES = {
@@ -3406,6 +3407,9 @@ function createService(db, { onWrite, getNotify } = {}) {
     reportRows: (p) => methods['reports.sheet'](p, {}),
   };
 
+  // The parents' Telegram bot (linking chats to students); polling and sending live in notify.js.
+  const parentBot = createParentBot({ db, all, one, run, relatedOf, getNotify });
+
   // Applications made before the half-month rule freed every month they touched: recalculate them once.
   function recalcOldAbsences() {
     if (settings().absence_halves === '1') return;
@@ -3449,7 +3453,7 @@ function createService(db, { onWrite, getNotify } = {}) {
   }
 
   return {
-    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc,
+    call, ensureMonthlyCharges, settings, outbox, lastAction, purgeRpc, parentBot,
     // For the per-minute timer on the main computer (electron/notify.js): scheduled rules.
     automations: {
       tick: (now) => {
